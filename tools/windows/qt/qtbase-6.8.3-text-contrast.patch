@@ -1,0 +1,71 @@
+Qt Base 6.8.3 changes for NoteX, 2026-12-31
+SPDX-License-Identifier: LGPL-3.0-only
+Copyright (C) 2021 The Qt Company Ltd.
+Changes Copyright (C) 2026 alex4280
+See LGPL-3.0-only.txt and GPL-3.0-only.txt in this directory.
+
+diff --git a/src/gui/text/freetype/qfontengine_ft.cpp b/src/gui/text/freetype/qfontengine_ft.cpp
+index 53e4f3f..27b243f 100644
+--- a/src/gui/text/freetype/qfontengine_ft.cpp
++++ b/src/gui/text/freetype/qfontengine_ft.cpp
+@@ -24,6 +24,9 @@
+ #include <qmath.h>
+ #include <qendian.h>
+
++#ifdef Q_OS_WIN
++#include <array>
++#endif
+ #include <memory>
+
+ #include <ft2build.h>
+@@ -1866,6 +1869,29 @@ QFontEngineFT::Glyph *QFontEngineFT::loadColrv1Glyph(QGlyphSet *set,
+ }
+ #endif // QFONTENGINE_FT_SUPPORT_COLRV1
+
++#ifdef Q_OS_WIN
++static const uchar *noteXGrayCoverageTable()
++{
++    static const bool enabled = qEnvironmentVariableIntValue("NOTEX_QT_TEXT_CONTRAST") == 1;
++    if (!enabled)
++        return nullptr;
++
++    // Apply contrast to coverage once, when a gray glyph enters the cache.
++    // Fully transparent and opaque pixels, glyph positions and advances are unchanged.
++    static const auto table = [] {
++        std::array<uchar, 256> values{};
++        values.back() = 255;
++        for (int i = 1; i < 255; ++i) {
++            const qreal alpha = i / 255.0;
++            const qreal correction = 0.65 * i * (1.0 - alpha) * (2.0 * alpha - 0.85);
++            values[i] = uchar(qBound(1, qRound(i + correction), 254));
++        }
++        return values;
++    }();
++    return table.data();
++}
++#endif
++
+ QFontEngineFT::Glyph *QFontEngineFT::loadGlyph(QGlyphSet *set, uint glyph,
+                                                const QFixedPoint &subPixelPosition,
+                                                QColor color,
+@@ -2119,8 +2145,19 @@ QFontEngineFT::Glyph *QFontEngineFT::loadGlyph(QGlyphSet *set, uint glyph,
+             uchar *dst = glyph_buffer.get();
+             int h = slot->bitmap.rows;
+             int bytes = info.width;
++#ifdef Q_OS_WIN
++            const uchar *coverageTable = noteXGrayCoverageTable();
++#endif
+             while (h--) {
+-                memcpy (dst, src, bytes);
++#ifdef Q_OS_WIN
++                if (coverageTable) {
++                    for (int x = 0; x < bytes; ++x)
++                        dst[x] = coverageTable[src[x]];
++                } else
++#endif
++                {
++                    memcpy(dst, src, bytes);
++                }
+                 dst += pitch;
+                 src += slot->bitmap.pitch;
+             }

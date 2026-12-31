@@ -1,0 +1,108 @@
+Qt Base 6.8.3 changes for NoteX, 2026-12-31
+SPDX-License-Identifier: LGPL-3.0-only
+Copyright (C) 2021 The Qt Company Ltd.
+Changes Copyright (C) 2026 alex4280
+See LGPL-3.0-only.txt and GPL-3.0-only.txt in this directory.
+
+diff --git a/src/gui/text/freetype/qfontengine_ft.cpp b/src/gui/text/freetype/qfontengine_ft.cpp
+index 27b243f..0bfb937 100644
+--- a/src/gui/text/freetype/qfontengine_ft.cpp
++++ b/src/gui/text/freetype/qfontengine_ft.cpp
+@@ -1870,20 +1870,28 @@ QFontEngineFT::Glyph *QFontEngineFT::loadColrv1Glyph(QGlyphSet *set,
+ #endif // QFONTENGINE_FT_SUPPORT_COLRV1
+
+ #ifdef Q_OS_WIN
+-static const uchar *noteXGrayCoverageTable()
++static int noteXGrayTextMode()
+ {
+-    static const bool enabled = qEnvironmentVariableIntValue("NOTEX_QT_TEXT_CONTRAST") == 1;
+-    if (!enabled)
++    static const int mode = qEnvironmentVariableIntValue("NOTEX_QT_TEXT_CONTRAST");
++    return mode;
++}
++
++static const uchar *noteXGrayCoverageTable(bool outline, bool grayscaleRequested)
++{
++    const int mode = noteXGrayTextMode();
++    if (mode != 1 && (mode != 3 || !outline || !grayscaleRequested))
+         return nullptr;
+
+-    // Apply contrast to coverage once, when a gray glyph enters the cache.
+-    // Fully transparent and opaque pixels, glyph positions and advances are unchanged.
+-    static const auto table = [] {
++    // Adjust coverage before caching so it also applies on transparent layers.
++    // Keep every partially covered pixel so the edge still blends into its backdrop.
++    static const auto table = [mode] {
+         std::array<uchar, 256> values{};
+         values.back() = 255;
+         for (int i = 1; i < 255; ++i) {
+             const qreal alpha = i / 255.0;
+-            const qreal correction = 0.65 * i * (1.0 - alpha) * (2.0 * alpha - 0.85);
++            // The default correction adds at most seven levels in an A8 mask.
++            const qreal correction = mode == 3 ? 28.0 * alpha * (1.0 - alpha)
++                                              : 0.65 * i * (1.0 - alpha) * (2.0 * alpha - 0.85);
+             values[i] = uchar(qBound(1, qRound(i + correction), 254));
+         }
+         return values;
+@@ -2070,6 +2078,9 @@ QFontEngineFT::Glyph *QFontEngineFT::loadGlyph(QGlyphSet *set, uint glyph,
+     }
+     FT_Library_SetLcdFilter(slot->library, (FT_LcdFilter)lcdFilterType);
+
++#ifdef Q_OS_WIN
++    const bool outline = slot->format == FT_GLYPH_FORMAT_OUTLINE;
++#endif
+     err = FT_Render_Glyph(slot, renderMode);
+     if (err != FT_Err_Ok)
+         qWarning("render glyph failed err=%x face=%p, glyph=%d", err, face, glyph);
+@@ -2146,7 +2157,8 @@ QFontEngineFT::Glyph *QFontEngineFT::loadGlyph(QGlyphSet *set, uint glyph,
+             int h = slot->bitmap.rows;
+             int bytes = info.width;
+ #ifdef Q_OS_WIN
+-            const uchar *coverageTable = noteXGrayCoverageTable();
++            const uchar *coverageTable = noteXGrayCoverageTable(
++                    outline, fontDef.styleStrategy & QFont::NoSubpixelAntialias);
+ #endif
+             while (h--) {
+ #ifdef Q_OS_WIN
+@@ -2909,12 +2921,40 @@ QFontEngineFT::Glyph *QFontEngineFT::loadGlyphFor(glyph_t g,
+     Glyph *glyph = glyphSet != nullptr ? glyphSet->getGlyph(g, subPixelPosition) : nullptr;
+     if (!glyph || glyph->format != format || (!fetchBoundingBox && !glyph->data)) {
+         QScopedValueRollback<HintStyle> saved_default_hint_style(default_hint_style);
++#ifdef Q_OS_WIN
++        // Use the device size for uniform scaling, as in Qt commit cab30cd3dba7.
++        // Keep Qt's nominal size and advances for layout.
++        const FT_Face face = freetype->face;
++        const qreal scale = t.m11();
++        const qreal scaledX = xsize * scale;
++        const qreal scaledY = ysize * scale;
++        const bool gray = format == Format_A8 || (format == Format_None && defaultFormat == Format_A8);
++        if (gray && noteXGrayTextMode() == 3 && t.type() == QTransform::TxScale
++                && default_hint_style != HintNone && qFuzzyCompare(scale, t.m22())
++                && !(glyphSet && glyphSet->outline_drawing)
++                && FT_IS_SCALABLE(face) && !face->num_fixed_sizes
++                && scaledX >= 64 && scaledY >= 64 && scaledX < INT_MAX && scaledY < INT_MAX) {
++            const int deviceX = qRound(scaledX);
++            const int deviceY = qRound(scaledY);
++            freetype->lock();
++            if ((freetype->xsize == deviceX && freetype->ysize == deviceY)
++                    || !FT_Set_Char_Size(face, deviceX, deviceY, 0, 0)) {
++                freetype->xsize = deviceX;
++                freetype->ysize = deviceY;
++                freetype->matrix = matrix;
++                glyph = loadGlyph(glyphSet, g, subPixelPosition, color, format, false, disableOutlineDrawing);
++                unlockFace();
++                return glyph;
++            }
++            unlockFace();
++        }
++#endif
+         if (t.type() >= QTransform::TxScale && !is2dRotation(t))
+             default_hint_style = HintNone; // disable hinting if the glyphs are transformed
+
+         lockFace();
+         FT_Matrix m = this->matrix;
+-        FT_Matrix ftMatrix = glyphSet != nullptr ? glyphSet->transformationMatrix : QTransformToFTMatrix(t);
++        const FT_Matrix ftMatrix = glyphSet != nullptr ? glyphSet->transformationMatrix : QTransformToFTMatrix(t);
+         FT_Matrix_Multiply(&ftMatrix, &m);
+         freetype->matrix = m;
+         glyph = loadGlyph(glyphSet, g, subPixelPosition, color, format, false, disableOutlineDrawing);

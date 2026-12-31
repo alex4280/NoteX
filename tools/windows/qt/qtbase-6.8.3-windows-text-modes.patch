@@ -1,0 +1,646 @@
+Qt Base 6.8.3 changes for NoteX, 2026-12-31
+SPDX-License-Identifier: LGPL-3.0-only
+Copyright (C) 2016 The Qt Company Ltd.
+Copyright (C) 2021 The Qt Company Ltd.
+Changes Copyright (C) 2026 alex4280
+See LGPL-3.0-only.txt and GPL-3.0-only.txt in this directory.
+
+diff --git a/src/gui/painting/qbackingstore.cpp b/src/gui/painting/qbackingstore.cpp
+index 3b709ec..926f11b 100644
+--- a/src/gui/painting/qbackingstore.cpp
++++ b/src/gui/painting/qbackingstore.cpp
+@@ -15,6 +15,14 @@
+
+ #include <private/qhighdpiscaling_p.h>
+
++#if defined(Q_OS_WIN) && QT_CONFIG(directwrite) && QT_CONFIG(direct2d)
++#  include "qpaintengine_raster_p.h"
++#  include <QtGui/qscreen_platform.h>
++#  include <private/qwindowsfontdatabasebase_p.h>
++#  include <dwrite.h>
++#  include <wrl/client.h>
++#endif
++
+ QT_BEGIN_NAMESPACE
+
+ class QBackingStorePrivate
+@@ -52,6 +60,53 @@ public:
+     QSize size;
+     QSize nativeSize;
+     bool downscale = qEnvironmentVariableIntValue("QT_WIDGETS_HIGHDPI_DOWNSCALE") > 0;
++#if defined(Q_OS_WIN) && QT_CONFIG(directwrite) && QT_CONFIG(direct2d)
++    HMONITOR lcdMonitor = nullptr;
++    QFontEngine::SubpixelAntialiasingType lcdOrder = QFontEngine::Subpixel_None;
++    QRasterPaintEngine *lcdPainter = nullptr;
++
++    void enableLcdText(QPaintDevice *device)
++    {
++        using Microsoft::WRL::ComPtr;
++        if (downscale || window->format().hasAlpha() || window->opacity() != 1
++            || qApp->property("notexQtTextRasterization").toInt() != 2)
++            return;
++
++        const auto *screen = window->screen();
++        // DirectWrite describes horizontal stripes. Use gray for rotated displays.
++        if (!screen || screen->orientation() != Qt::LandscapeOrientation)
++            return;
++        const auto *nativeScreen = screen->nativeInterface<QNativeInterface::QWindowsScreen>();
++        if (!nativeScreen || !nativeScreen->handle())
++            return;
++
++        const HMONITOR monitor = nativeScreen->handle();
++        if (monitor != lcdMonitor) {
++            lcdMonitor = monitor;
++            lcdOrder = QFontEngine::Subpixel_None;
++            static const auto factory = [] {
++                ComPtr<IDWriteFactory> result;
++                QWindowsFontDatabaseBase::createDirectWriteFactory(result.GetAddressOf());
++                return result;
++            }();
++            ComPtr<IDWriteRenderingParams> params;
++            if (factory && SUCCEEDED(factory->CreateMonitorRenderingParams(monitor, params.GetAddressOf()))) {
++                const auto geometry = params->GetPixelGeometry();
++                if (geometry == DWRITE_PIXEL_GEOMETRY_RGB)
++                    lcdOrder = QFontEngine::Subpixel_RGB;
++                else if (geometry == DWRITE_PIXEL_GEOMETRY_BGR)
++                    lcdOrder = QFontEngine::Subpixel_BGR;
++            }
++        }
++        if (lcdOrder != QFontEngine::Subpixel_None && device->devType() == QInternal::Image) {
++            auto *engine = static_cast<QImage *>(device)->paintEngine();
++            if (engine && engine->type() == QPaintEngine::Raster) {
++                lcdPainter = static_cast<QRasterPaintEngine *>(engine);
++                lcdPainter->setNoteXLcdOrder(lcdOrder);
++            }
++        }
++    }
++#endif
+ };
+
+ /*!
+@@ -146,6 +201,10 @@ void QBackingStore::beginPaint(const QRegion &region)
+     } else {
+         d_ptr->highDpiBackingstore.reset();
+     }
++#if defined(Q_OS_WIN) && QT_CONFIG(directwrite) && QT_CONFIG(direct2d)
++    // Only the final window backing store may receive colored glyph edges.
++    d_ptr->enableLcdText(paintDevice());
++#endif
+ }
+
+ /*!
+@@ -177,6 +236,10 @@ void QBackingStore::endPaint()
+     if (paintDevice()->paintingActive())
+         qWarning("QBackingStore::endPaint() called with active painter; did you forget to destroy it or call QPainter::end() on it?");
+
++#if defined(Q_OS_WIN) && QT_CONFIG(directwrite) && QT_CONFIG(direct2d)
++    if (auto *engine = std::exchange(d_ptr->lcdPainter, nullptr))
++        engine->setNoteXLcdOrder(QFontEngine::Subpixel_None);
++#endif
+     handle()->endPaint();
+ }
+
+diff --git a/src/gui/painting/qpaintengine_raster_p.h b/src/gui/painting/qpaintengine_raster_p.h
+index ab0048a..5886a52 100644
+--- a/src/gui/painting/qpaintengine_raster_p.h
++++ b/src/gui/painting/qpaintengine_raster_p.h
+@@ -176,6 +176,7 @@ public:
+     HDC getDC() const;
+     void releaseDC(HDC hdc) const;
+     static bool clearTypeFontsEnabled();
++    void setNoteXLcdOrder(QFontEngine::SubpixelAntialiasingType order);
+ #endif
+
+     QRasterBuffer *rasterBuffer();
+@@ -295,6 +296,9 @@ public:
+
+
+     QFontEngine::GlyphFormat glyphCacheFormat;
++#ifdef Q_OS_WIN
++    QFontEngine::SubpixelAntialiasingType noteXLcdOrder = QFontEngine::Subpixel_None;
++#endif
+
+     QScopedPointer<QClipData> baseClip;
+
+diff --git a/src/gui/painting/qpaintengine_raster.cpp b/src/gui/painting/qpaintengine_raster.cpp
+index 1880f08..2321bfc 100644
+--- a/src/gui/painting/qpaintengine_raster.cpp
++++ b/src/gui/painting/qpaintengine_raster.cpp
+@@ -41,6 +41,12 @@
+ #  include <qvarlengtharray.h>
+ #  include <private/qfontengine_p.h>
+ #  include <qt_windows.h>
++#  if QT_CONFIG(freetype)
++#    include <private/qfontengine_ft_p.h>
++#    if QT_CONFIG(directwrite) && QT_CONFIG(direct2d)
++#      include "../text/windows/qnotexgrayglyphs_p.h"
++#    endif
++#  endif
+ #ifdef Q_OS_WIN64
+ #    include <malloc.h>
+ #  endif
+@@ -136,6 +142,11 @@ bool QRasterPaintEngine::clearTypeFontsEnabled()
+     return result;
+ }
+
++void QRasterPaintEngine::setNoteXLcdOrder(QFontEngine::SubpixelAntialiasingType order)
++{
++    d_func()->noteXLcdOrder = order;
++}
++
+ #endif // Q_OS_WIN
+
+
+@@ -2772,12 +2783,48 @@ bool QRasterPaintEngine::drawCachedGlyphs(int numGlyphs, const glyph_t *glyphs,
+         if (d_func()->mono_surface) // alphaPenBlt can handle mono, too
+             neededFormat = QFontEngine::Format_Mono;
+
++#if defined(Q_OS_WIN) && QT_CONFIG(freetype)
++        const auto noteXLcdOrder = d->noteXLcdOrder;
++        const bool lcd = noteXLcdOrder != QFontEngine::Subpixel_None
++                && neededFormat == QFontEngine::Format_None
++                && fontEngine->type() == QFontEngine::Freetype
++                && fontEngine->glyphFormat == QFontEngine::Format_A8
++                && s->flags.fast_text && s->penData.alphaRGBBlit
++                && s->penData.solidColor.alphaF() == 1
++                && s->matrix.type() <= QTransform::TxScale
++                && s->matrix.m11() > 0 && s->matrix.m11() == s->matrix.m22();
++#endif
++#if defined(Q_OS_WIN) && QT_CONFIG(freetype) && QT_CONFIG(directwrite) && QT_CONFIG(direct2d)
++        const auto format = neededFormat == QFontEngine::Format_None
++                ? fontEngine->glyphFormat : neededFormat;
++        auto *noteXGlyphs = noteXGrayGlyphCache(fontEngine, format, s->matrix);
++#endif
+         for (int i = 0; i < numGlyphs; i++) {
+             QFixedPoint spp = fontEngine->subPixelPositionFor(positions[i]);
+             if (!verticalSubPixelPositions)
+                 spp.y = 0;
+
+-            const QFontEngine::Glyph *alphaMap = fontEngine->glyphData(glyphs[i], spp, neededFormat, s->matrix);
++#if defined(Q_OS_WIN) && QT_CONFIG(freetype) && QT_CONFIG(directwrite) && QT_CONFIG(direct2d)
++            if (noteXGlyphs) {
++                if (const auto *glyph = noteXGlyphs->glyph(glyphs[i], spp)) {
++                    const int y = verticalSubPixelPositions ? qFloor(positions[i].y)
++                                                           : qRound(positions[i].y);
++                    alphaPenBlt(glyph->pixels.constBits(), glyph->pixels.bytesPerLine(), 8,
++                                qFloor(positions[i].x) + glyph->offset.x(), y + glyph->offset.y(),
++                                glyph->pixels.width(), glyph->pixels.height(),
++                                fontEngine->expectsGammaCorrectedBlending());
++                    continue;
++                }
++            }
++#endif
++            const QFontEngine::Glyph *alphaMap = nullptr;
++#if defined(Q_OS_WIN) && QT_CONFIG(freetype)
++            if (lcd)
++                alphaMap = static_cast<QFontEngineFT *>(fontEngine)->noteXLcdGlyphData(
++                        glyphs[i], spp, s->matrix, noteXLcdOrder);
++#endif
++            if (!alphaMap)
++                alphaMap = fontEngine->glyphData(glyphs[i], spp, neededFormat, s->matrix);
+             if (!alphaMap)
+                 continue;
+
+diff --git a/src/gui/text/freetype/qfontengine_ft_p.h b/src/gui/text/freetype/qfontengine_ft_p.h
+index 662b76c..21defdd 100644
+--- a/src/gui/text/freetype/qfontengine_ft_p.h
++++ b/src/gui/text/freetype/qfontengine_ft_p.h
+@@ -134,6 +134,7 @@ public:
+         QGlyphSet();
+         ~QGlyphSet();
+         FT_Matrix transformationMatrix;
++        SubpixelAntialiasingType lcdOrder = Subpixel_None;
+         bool outline_drawing;
+
+         void removeGlyphFromCache(glyph_t index, const QFixedPoint &subPixelPosition);
+@@ -214,6 +215,10 @@ private:
+                      const QFixedPoint &subPixelPosition,
+                      GlyphFormat neededFormat,
+                      const QTransform &t) override;
++#ifdef Q_OS_WIN
++    Glyph *noteXLcdGlyphData(glyph_t glyph, const QFixedPoint &subPixelPosition,
++                            const QTransform &t, SubpixelAntialiasingType order);
++#endif
+     bool hasInternalCaching() const override { return cacheEnabled; }
+     bool expectsGammaCorrectedBlending() const override;
+
+@@ -263,7 +268,8 @@ private:
+                         const QTransform &t,
+                         QColor color,
+                         bool fetchBoundingBox = false,
+-                        bool disableOutlineDrawing = false);
++                        bool disableOutlineDrawing = false,
++                        SubpixelAntialiasingType lcdOrder = Subpixel_None);
+
+     QGlyphSet *loadGlyphSet(const QTransform &matrix);
+
+@@ -348,7 +354,8 @@ private:
+         enum { nSets = 10 };
+         QGlyphSet *sets[nSets];
+
+-        QGlyphSet *findSet(const QTransform &matrix, const QFontDef &fontDef);
++        QGlyphSet *findSet(const QTransform &matrix, const QFontDef &fontDef,
++                           SubpixelAntialiasingType lcdOrder = Subpixel_None);
+         TransformedGlyphSets() { std::fill(&sets[0], &sets[nSets], nullptr); }
+         ~TransformedGlyphSets() { qDeleteAll(&sets[0], &sets[nSets]); }
+     private:
+diff --git a/src/gui/text/freetype/qfontengine_ft.cpp b/src/gui/text/freetype/qfontengine_ft.cpp
+index 0bfb937..849effa 100644
+--- a/src/gui/text/freetype/qfontengine_ft.cpp
++++ b/src/gui/text/freetype/qfontengine_ft.cpp
+@@ -2367,7 +2367,8 @@ static inline FT_Matrix QTransformToFTMatrix(const QTransform &matrix)
+     return m;
+ }
+
+-QFontEngineFT::QGlyphSet *QFontEngineFT::TransformedGlyphSets::findSet(const QTransform &matrix, const QFontDef &fontDef)
++QFontEngineFT::QGlyphSet *QFontEngineFT::TransformedGlyphSets::findSet(
++        const QTransform &matrix, const QFontDef &fontDef, SubpixelAntialiasingType lcdOrder)
+ {
+     FT_Matrix m = QTransformToFTMatrix(matrix);
+
+@@ -2376,7 +2377,8 @@ QFontEngineFT::QGlyphSet *QFontEngineFT::TransformedGlyphSets::findSet(const QTr
+         QGlyphSet *g = sets[i];
+         if (!g)
+             break;
+-        if (g->transformationMatrix.xx == m.xx
++        if (g->lcdOrder == lcdOrder
++            && g->transformationMatrix.xx == m.xx
+             && g->transformationMatrix.xy == m.xy
+             && g->transformationMatrix.yx == m.yx
+             && g->transformationMatrix.yy == m.yy) {
+@@ -2396,6 +2398,7 @@ QFontEngineFT::QGlyphSet *QFontEngineFT::TransformedGlyphSets::findSet(const QTr
+         sets[0] = new QGlyphSet;
+     QGlyphSet *gs = sets[0];
+     gs->clear();
++    gs->lcdOrder = lcdOrder;
+     gs->transformationMatrix = m;
+     gs->outline_drawing = fontDef.pixelSize * fontDef.pixelSize * qAbs(matrix.determinant()) > QT_MAX_CACHED_GLYPH_SIZE * QT_MAX_CACHED_GLYPH_SIZE;
+     Q_ASSERT(gs != nullptr);
+@@ -2900,6 +2903,20 @@ QFontEngine::Glyph *QFontEngineFT::glyphData(glyph_t glyphIndex,
+     return glyph;
+ }
+
++#ifdef Q_OS_WIN
++QFontEngineFT::Glyph *QFontEngineFT::noteXLcdGlyphData(
++        glyph_t glyph, const QFixedPoint &subPixelPosition, const QTransform &t,
++        SubpixelAntialiasingType order)
++{
++    if (!FT_IS_SCALABLE(freetype->face) || freetype->face->num_fixed_sizes)
++        return nullptr;
++
++    const QScopedValueRollback<SubpixelAntialiasingType> savedOrder(subpixelType, order);
++    auto *mask = loadGlyphFor(glyph, subPixelPosition, Format_A32, t, QColor(), false, false, order);
++    return mask && mask->width && mask->height ? mask : nullptr;
++}
++#endif
++
+ static inline bool is2dRotation(const QTransform &t)
+ {
+     return qFuzzyCompare(t.m11(), t.m22()) && qFuzzyCompare(t.m12(), -t.m21())
+@@ -2912,9 +2929,11 @@ QFontEngineFT::Glyph *QFontEngineFT::loadGlyphFor(glyph_t g,
+                                                   const QTransform &t,
+                                                   QColor color,
+                                                   bool fetchBoundingBox,
+-                                                  bool disableOutlineDrawing)
++                                                  bool disableOutlineDrawing,
++                                                  SubpixelAntialiasingType lcdOrder)
+ {
+-    QGlyphSet *glyphSet = loadGlyphSet(t);
++    QGlyphSet *glyphSet = lcdOrder == Subpixel_None ? loadGlyphSet(t)
++                                                   : transformedGlyphSets.findSet(t, fontDef, lcdOrder);
+     if (glyphSet != nullptr && glyphSet->outline_drawing && !disableOutlineDrawing && !fetchBoundingBox)
+         return nullptr;
+
+@@ -2929,7 +2948,8 @@ QFontEngineFT::Glyph *QFontEngineFT::loadGlyphFor(glyph_t g,
+         const qreal scaledX = xsize * scale;
+         const qreal scaledY = ysize * scale;
+         const bool gray = format == Format_A8 || (format == Format_None && defaultFormat == Format_A8);
+-        if (gray && noteXGrayTextMode() == 3 && t.type() == QTransform::TxScale
++        if ((gray || lcdOrder != Subpixel_None)
++                && noteXGrayTextMode() == 3 && t.type() == QTransform::TxScale
+                 && default_hint_style != HintNone && qFuzzyCompare(scale, t.m22())
+                 && !(glyphSet && glyphSet->outline_drawing)
+                 && FT_IS_SCALABLE(face) && !face->num_fixed_sizes
+diff --git a/src/plugins/platforms/windows/qwindowsnativeinterface.cpp b/src/plugins/platforms/windows/qwindowsnativeinterface.cpp
+index e709123..0ba9fbe 100644
+--- a/src/plugins/platforms/windows/qwindowsnativeinterface.cpp
++++ b/src/plugins/platforms/windows/qwindowsnativeinterface.cpp
+@@ -14,10 +14,26 @@
+ #include <QtGui/qwindow.h>
+ #include <QtGui/qopenglcontext.h>
+ #include <QtGui/qscreen.h>
++#include <QtGui/qguiapplication.h>
++#include <QtGui/private/qtgui-config_p.h>
+ #include <qpa/qplatformscreen.h>
+
+ QT_BEGIN_NAMESPACE
+
++QFunctionPointer QWindowsNativeInterface::platformFunction(const QByteArray &function) const
++{
++#if QT_CONFIG(directwrite) && QT_CONFIG(direct2d) && QT_CONFIG(freetype)
++    if (function == "notexSetTextRasterization"
++        && (QWindowsIntegration::instance()->options() & QWindowsIntegration::FontDatabaseFreeType)) {
++        static auto setTextRasterization = +[](int mode) {
++            qApp->setProperty("notexQtTextRasterization", mode);
++        };
++        return reinterpret_cast<QFunctionPointer>(setTextRasterization);
++    }
++#endif
++    return QPlatformNativeInterface::platformFunction(function);
++}
++
+ enum ResourceType {
+     RenderingContextType,
+     HandleType,
+diff --git a/src/plugins/platforms/windows/qwindowsnativeinterface.h b/src/plugins/platforms/windows/qwindowsnativeinterface.h
+index a123c2b..cf7e9ed 100644
+--- a/src/plugins/platforms/windows/qwindowsnativeinterface.h
++++ b/src/plugins/platforms/windows/qwindowsnativeinterface.h
+@@ -28,6 +28,7 @@ class QWindowsNativeInterface : public QPlatformNativeInterface
+     Q_OBJECT
+
+ public:
++    QFunctionPointer platformFunction(const QByteArray &function) const override;
+     void *nativeResourceForIntegration(const QByteArray &resource) override;
+ #ifndef QT_NO_OPENGL
+     void *nativeResourceForContext(const QByteArray &resource, QOpenGLContext *context) override;
+diff --git a/src/gui/text/windows/qnotexgrayglyphs_p.h b/src/gui/text/windows/qnotexgrayglyphs_p.h
+new file mode 100644
+index 0000000..f55050e
+--- /dev/null
++++ b/src/gui/text/windows/qnotexgrayglyphs_p.h
+@@ -0,0 +1,274 @@
++// SPDX-License-Identifier: LGPL-3.0-only
++
++#ifndef QNOTEXGRAYGLYPHS_P_H
++#define QNOTEXGRAYGLYPHS_P_H
++
++#include <QtCore/qcache.h>
++#include <QtCore/qendian.h>
++#include <QtCore/qfile.h>
++#include <QtCore/qfileinfo.h>
++#include <QtCore/qloggingcategory.h>
++#include <QtCore/qscopeguard.h>
++#include <QtCore/qthread.h>
++#include <QtCore/qvarlengtharray.h>
++#include <QtGui/qguiapplication.h>
++#include <QtGui/private/qfontengine_ft_p.h>
++#include <QtGui/private/qfontengineglyphcache_p.h>
++#include "qwindowsfontdatabasebase_p.h"
++#include FT_MULTIPLE_MASTERS_H
++
++#if QT_CONFIG(directwrite3)
++#  include <dwrite_3.h>
++#else
++#  include <dwrite_2.h>
++#endif
++#include <wrl/client.h>
++#include <array>
++#include <cstring>
++#include <memory>
++
++QT_BEGIN_NAMESPACE
++
++namespace {
++using Microsoft::WRL::ComPtr;
++Q_LOGGING_CATEGORY(lcNoteXGrayGlyphs, "qt.notex.grayglyphs", QtWarningMsg)
++
++constexpr std::array<uchar, 256> noteXGrayCoverage(int strength)
++{
++    // Strengthen midtones without thickening faint contours or saturating the edge.
++    std::array<uchar, 256> table{};
++    for (int i = 0; i < 256; ++i) {
++        const double a = i / 255.0;
++        const double midtone = 4 * a * (1 - a);
++        table[i] = uchar(i + strength * midtone * midtone + 0.5);
++    }
++    return table;
++}
++
++constexpr auto noteXGrayCoverageFull = noteXGrayCoverage(20);
++constexpr auto noteXGrayCoverageDefault = noteXGrayCoverage(10);
++
++const ComPtr<IDWriteFactory> &noteXDirectWriteFactory()
++{
++    static const auto factory = [] {
++        ComPtr<IDWriteFactory> result;
++        QWindowsFontDatabaseBase::createDirectWriteFactory(result.GetAddressOf());
++        return result;
++    }();
++    return factory;
++}
++
++ComPtr<IDWriteFontFace> noteXDirectWriteMaskFace(QFontEngineFT &engine, IDWriteFactory &factory)
++{
++    const auto id = engine.faceId();
++    const QString path = QFile::decodeName(id.filename);
++    const QFileInfo fileInfo(path);
++    if (id.index < 0 || !fileInfo.isAbsolute() || !fileInfo.isNativePath())
++        return {};
++
++    ComPtr<IDWriteFontFile> file;
++    if (FAILED(factory.CreateFontFileReference(reinterpret_cast<const wchar_t *>(path.utf16()),
++                                              nullptr, file.GetAddressOf())))
++        return {};
++    BOOL supported = FALSE;
++    DWRITE_FONT_FILE_TYPE fileType;
++    DWRITE_FONT_FACE_TYPE faceType;
++    UINT32 count = 0;
++    if (FAILED(file->Analyze(&supported, &fileType, &faceType, &count))
++        || !supported || UINT32(id.index) >= count)
++        return {};
++
++    ComPtr<IDWriteFontFace> result;
++    IDWriteFontFile *fontFile = file.Get();
++    if (FAILED(factory.CreateFontFace(faceType, 1, &fontFile, UINT32(id.index),
++                                     DWRITE_FONT_SIMULATIONS_NONE, result.GetAddressOf())))
++        return {};
++
++    // Use the exact file and instance selected by Qt. Verify the face before
++    // reusing Qt's glyph indexes; this also catches a replaced font file.
++    const QByteArray expected = engine.getSfntTable(QFont::Tag("head").value());
++    const void *table = nullptr;
++    UINT32 tableSize = 0;
++    void *context = nullptr;
++    BOOL exists = FALSE;
++    if (expected.isEmpty()
++        || FAILED(result->TryGetFontTable(DWRITE_MAKE_OPENTYPE_TAG('h', 'e', 'a', 'd'),
++                                          &table, &tableSize, &context, &exists)) || !exists)
++        return {};
++    const bool sameHeader = qsizetype(tableSize) == expected.size()
++                         && memcmp(table, expected.constData(), tableSize) == 0;
++    result->ReleaseFontTable(context);
++    if (!sameHeader)
++        return {};
++
++#if QT_CONFIG(directwrite3)
++    QVarLengthArray<DWRITE_FONT_AXIS_VALUE, 8> dwAxes;
++#endif
++    {
++        const FT_Face ft = engine.lockFace();
++        const auto unlock = qScopeGuard([&engine] { engine.unlockFace(); });
++        if (!ft || result->GetGlyphCount() != ft->num_glyphs)
++            return {};
++        if (FT_HAS_MULTIPLE_MASTERS(ft)) {
++#if QT_CONFIG(directwrite3)
++            FT_MM_Var *axes = nullptr;
++            if (FT_Get_MM_Var(ft, &axes) || !axes)
++                return {};
++            const auto freeAxes = qScopeGuard([&] { FT_Done_MM_Var(ft->glyph->library, axes); });
++            QVarLengthArray<FT_Fixed, 8> values(axes->num_axis);
++            if (FT_Get_Var_Design_Coordinates(ft, axes->num_axis, values.data()))
++                return {};
++            for (FT_UInt i = 0; i < axes->num_axis; ++i) {
++                dwAxes.append({DWRITE_FONT_AXIS_TAG(qbswap(quint32(axes->axis[i].tag))),
++                               float(values[i]) / 65536.0f});
++            }
++#else
++            return {};
++#endif
++        }
++    }
++#if QT_CONFIG(directwrite3)
++    if (!dwAxes.isEmpty()) {
++        ComPtr<IDWriteFontFace5> face5;
++        ComPtr<IDWriteFontResource> resource;
++        ComPtr<IDWriteFontFace5> instance;
++        if (FAILED(result.As(&face5))
++            || FAILED(face5->GetFontResource(resource.GetAddressOf()))
++            || FAILED(resource->CreateFontFace(DWRITE_FONT_SIMULATIONS_NONE,
++                                               dwAxes.constData(), UINT32(dwAxes.size()),
++                                               instance.GetAddressOf())))
++            return {};
++        result = instance;
++    }
++#endif
++    return result;
++}
++
++struct NoteXGrayGlyph {
++    QImage pixels;
++    QPoint offset;
++};
++
++class NoteXGrayGlyphCache final : public QFontEngineGlyphCache
++{
++public:
++    NoteXGrayGlyphCache(QFontEngineFT &engine, const QTransform &transform, float pixels)
++        : QFontEngineGlyphCache(QFontEngine::Format_A8, transform)
++        , m_pixels(pixels)
++        , m_coverage(engine.fontDef.hintingPreference == QFont::PreferFullHinting
++                     ? noteXGrayCoverageFull : noteXGrayCoverageDefault)
++    {
++        const auto &factory = noteXDirectWriteFactory();
++        if (factory && SUCCEEDED(factory.As(&m_factory)))
++            m_face = noteXDirectWriteMaskFace(engine, *factory.Get());
++        const auto hinting = engine.fontDef.hintingPreference;
++        if (hinting == QFont::PreferNoHinting)
++            m_gridFit = DWRITE_GRID_FIT_MODE_DISABLED;
++        qCDebug(lcNoteXGrayGlyphs) << "face" << engine.faceId().filename << hinting
++                                 << pixels << bool(m_face) << m_gridFit;
++    }
++
++    const NoteXGrayGlyph *glyph(glyph_t glyphId, const QFixedPoint &phase)
++    {
++        if (!m_face || glyphId >= m_face->GetGlyphCount())
++            return nullptr;
++
++        const quint64 key = quint64(glyphId) << 16 | quint64(quint8(phase.x.value())) << 8
++                         | quint8(phase.y.value());
++        if (const auto *saved = m_masks.object(key))
++            return saved->pixels.isNull() ? nullptr : saved;
++
++        auto result = std::make_unique<NoteXGrayGlyph>();
++        const UINT16 index = UINT16(glyphId);
++        const FLOAT advance = 0;
++        DWRITE_GLYPH_RUN run{};
++        run.fontFace = m_face.Get();
++        run.fontEmSize = m_pixels;
++        run.glyphCount = 1;
++        run.glyphIndices = &index;
++        run.glyphAdvances = &advance;
++
++        ComPtr<IDWriteGlyphRunAnalysis> analysis;
++        // DirectWrite uses this one-byte texture for grayscale coverage.
++        constexpr auto texture = DWRITE_TEXTURE_ALIASED_1x1;
++        RECT bounds{};
++        // Qt supplies the origins, including the integer phase for full hinting.
++        // Sample both axes so horizontal and diagonal contours keep their midtones.
++        if (SUCCEEDED(m_factory->CreateGlyphRunAnalysis(
++                &run, nullptr, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
++                DWRITE_MEASURING_MODE_NATURAL, m_gridFit, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
++                float(phase.x.toReal()), float(phase.y.toReal()), analysis.GetAddressOf()))
++            && SUCCEEDED(analysis->GetAlphaTextureBounds(texture, &bounds))
++            && bounds.left >= -128 && bounds.top >= -128
++            && bounds.right <= 128 && bounds.bottom <= 128) {
++            const int width = bounds.right - bounds.left;
++            const int height = bounds.bottom - bounds.top;
++            if (width > 0 && height > 0 && width <= 128 && height <= 128) {
++                QVarLengthArray<BYTE, 1024> bytes(width * height);
++                if (SUCCEEDED(analysis->CreateAlphaTexture(texture, &bounds, bytes.data(),
++                                                           UINT32(bytes.size())))) {
++                    result->pixels = QImage(width, height, QImage::Format_Alpha8);
++                    result->offset = QPoint(bounds.left, bounds.top);
++                    if (!result->pixels.isNull()) {
++                        for (int y = 0; y < height; ++y) {
++                            auto *row = result->pixels.scanLine(y);
++                            const auto *source = bytes.constData() + y * width;
++                            for (int x = 0; x < width; ++x)
++                                row[x] = m_coverage[source[x]];
++                        }
++                    }
++                    if (!m_loggedGlyph && !result->pixels.isNull()) {
++                        qCDebug(lcNoteXGrayGlyphs) << "mask" << m_gridFit
++                                                  << m_pixels << width << height;
++                        m_loggedGlyph = true;
++                    }
++                }
++            }
++        }
++
++        const qsizetype cost = result->pixels.sizeInBytes() + qsizetype(sizeof(NoteXGrayGlyph));
++        m_masks.insert(key, result.release(), cost);
++        const auto *saved = m_masks.object(key);
++        return saved && !saved->pixels.isNull() ? saved : nullptr;
++    }
++
++private:
++    QCache<quint64, NoteXGrayGlyph> m_masks{48 * 1024};
++    ComPtr<IDWriteFactory2> m_factory;
++    ComPtr<IDWriteFontFace> m_face;
++    float m_pixels;
++    const std::array<uchar, 256> &m_coverage;
++    DWRITE_GRID_FIT_MODE m_gridFit = DWRITE_GRID_FIT_MODE_ENABLED;
++    bool m_loggedGlyph = false;
++};
++
++NoteXGrayGlyphCache *noteXGrayGlyphCache(QFontEngine *engine, QFontEngine::GlyphFormat format,
++                                        const QTransform &transform)
++{
++    if (format != QFontEngine::Format_A8 || engine->type() != QFontEngine::Freetype
++        || !QThread::isMainThread() || !qApp || qApp->property("notexQtTextRasterization").toInt() != 1
++        || engine->isColorFont()
++        || static_cast<QFontEngineFT *>(engine)->isBitmapFont() || engine->synthesized()
++        || transform.type() > QTransform::TxScale || transform.m11() <= 0
++        || !qFuzzyCompare(transform.m11(), transform.m22()))
++        return nullptr;
++
++    const qreal pixels = engine->fontDef.pixelSize * transform.m22();
++    if (pixels < 8 || pixels > 48)
++        return nullptr;
++
++    static const char cacheKey = 0;
++    auto *cache = static_cast<NoteXGrayGlyphCache *>(
++        engine->glyphCache(&cacheKey, format, transform));
++    if (!cache) {
++        auto owned = std::make_unique<NoteXGrayGlyphCache>(
++            *static_cast<QFontEngineFT *>(engine), transform, float(pixels));
++        cache = owned.release();
++        engine->setGlyphCache(&cacheKey, cache);
++    }
++    return cache;
++}
++} // namespace
++
++QT_END_NAMESPACE
++#endif

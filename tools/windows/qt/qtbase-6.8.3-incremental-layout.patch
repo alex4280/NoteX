@@ -1,0 +1,148 @@
+Qt Base 6.8.3 changes for NoteX, 2026-12-31
+SPDX-License-Identifier: LGPL-3.0-only
+Copyright (C) 2016 The Qt Company Ltd.
+Changes Copyright (C) 2026 alex4280
+See LGPL-3.0-only.txt and GPL-3.0-only.txt in this directory.
+
+diff --git a/src/gui/text/qtextdocumentlayout.cpp b/src/gui/text/qtextdocumentlayout.cpp
+index 1eb0665..39f7f7b 100644
+--- a/src/gui/text/qtextdocumentlayout.cpp
++++ b/src/gui/text/qtextdocumentlayout.cpp
+@@ -443,4 +443,11 @@ struct QCheckPoint
+     QFixed maximumWidth;
+     QFixed contentsWidth;
++    // Independent maxima since the preceding checkpoint. Prefix maxima alone
++    // cannot tell whether an edit just shortened the widest line.
++    QFixed sectionMinimum;
++    QFixed sectionMaximum;
++    QFixed sectionContents;
++    QFixed prefixMaximum;
++    bool plainSection = false;
+ };
+ Q_DECLARE_TYPEINFO(QCheckPoint, Q_PRIMITIVE_TYPE);
+@@ -3073,4 +3080,9 @@ void QTextDocumentLayoutPrivate::layoutFlow(QTextFrame::Iterator it, QTextLayout
+
+     const bool inRootFrame = (it.parentFrame() == document->rootFrame());
++    const bool plain = inRootFrame && document->pageSize().height() < 0
++            && fd->floats.isEmpty() && layoutStruct->frame->childFrames().isEmpty()
++            && document->property("_notex_incremental_layout").toBool();
++    QList<QCheckPoint> tail;
++    int delta = 0;
+     if (inRootFrame) {
+         bool redoCheckPoints = layoutStruct->fullLayout || checkPoints.isEmpty();
+@@ -3094,4 +3106,9 @@ void QTextDocumentLayoutPrivate::layoutFlow(QTextFrame::Iterator it, QTextLayout
+
+                 it = frameIteratorForTextPosition(checkPoint->positionInFrame);
++                if (plain && currentLazyLayoutPosition == -1 && checkPoints.last().plainSection
++                    && layoutTo < docPrivate->length()) {
++                    delta = docPrivate->length() - checkPoints.last().positionInFrame;
++                    tail = checkPoints.sliced(checkPoint - checkPoints.begin() + 1);
++                }
+                 checkPoints.resize(checkPoint - checkPoints.begin() + 1);
+
+@@ -3121,4 +3138,20 @@ void QTextDocumentLayoutPrivate::layoutFlow(QTextFrame::Iterator it, QTextLayout
+
+     QFixed maximumBlockWidth = 0;
++    // For plain text, gather widths locally between checkpoints and fold the
++    // prefix back in when publishing a checkpoint (including the last one).
++    const auto finishSection = [&](QCheckPoint &p) {
++        const auto &prev = checkPoints.constLast();
++        p.sectionMinimum = p.minimumWidth;
++        p.sectionContents = p.contentsWidth;
++        p.sectionMaximum = maximumBlockWidth;
++        p.minimumWidth = qMax(prev.minimumWidth, p.sectionMinimum);
++        p.contentsWidth = qMax(prev.contentsWidth, p.sectionContents);
++        p.prefixMaximum = qMax(prev.prefixMaximum, p.sectionMaximum);
++        p.plainSection = true;
++        maximumBlockWidth = 0;
++        layoutStruct->minimumWidth = layoutStruct->contentsWidth = 0;
++    };
++    if (plain)
++        layoutStruct->minimumWidth = layoutStruct->contentsWidth = 0;
+     while (!it.atEnd() && layoutStruct->absoluteY() < QFIXED_MAX) {
+         QTextFrame *c = it.currentFrame();
+@@ -3142,6 +3175,38 @@ void QTextDocumentLayoutPrivate::layoutFlow(QTextFrame::Iterator it, QTextLayout
+                     p.maximumWidth = layoutStruct->maximumWidth;
+                     p.contentsWidth = layoutStruct->contentsWidth;
++                    if (plain)
++                        finishSection(p);
+                     checkPoints.append(p);
+
++                    // Rejoin only after an unchanged paragraph, at exactly the
++                    // same boundary and height. Otherwise keep laying out Qt's
++                    // normal flow (wrapping, split/join, changed font, etc.).
++                    if (!tail.isEmpty() && docPos > layoutTo
++                        && previousIt.currentBlock().position() > layoutTo) {
++                        auto old = std::lower_bound(tail.cbegin(), tail.cend(), docPos - delta);
++                        if (old != tail.cend() && old->positionInFrame == docPos - delta
++                            && old->y == p.y && old->frameY == p.frameY
++                            && old + 1 != tail.cend()) {
++                            for (++old; old != tail.cend(); ++old) {
++                                QCheckPoint next = *old;
++                                next.positionInFrame += delta;
++                                next.minimumWidth = next.sectionMinimum;
++                                next.contentsWidth = next.sectionContents;
++                                maximumBlockWidth = next.sectionMaximum;
++                                finishSection(next);
++                                checkPoints.append(next);
++                            }
++                            auto &last = checkPoints.last();
++                            last.maximumWidth = last.prefixMaximum > 0 ? last.prefixMaximum : QFixed(QFIXED_MAX);
++                            layoutStruct->maximumWidth = last.maximumWidth;
++                            layoutStruct->minimumWidth = last.minimumWidth;
++                            layoutStruct->contentsWidth = last.contentsWidth;
++                            layoutStruct->y = last.y;
++                            layoutStruct->updateRect.setBottom(qMin(layoutStruct->updateRect.bottom(), p.y.toReal()));
++                            fd->currentLayoutStruct = nullptr;
++                            return;
++                        }
++                    }
++
+                     if (currentLazyLayoutPosition != -1
+                         && docPos > currentLazyLayoutPosition + lazyLayoutStepSize)
+@@ -3348,4 +3413,13 @@ void QTextDocumentLayoutPrivate::layoutFlow(QTextFrame::Iterator it, QTextLayout
+         }
+     }
++    QCheckPoint section{};
++    if (plain) {
++        section.minimumWidth = layoutStruct->minimumWidth;
++        section.contentsWidth = layoutStruct->contentsWidth;
++        finishSection(section);
++        layoutStruct->minimumWidth = section.minimumWidth;
++        layoutStruct->contentsWidth = section.contentsWidth;
++        maximumBlockWidth = section.prefixMaximum;
++    }
+     if (layoutStruct->maximumWidth == QFIXED_MAX && maximumBlockWidth > 0)
+         layoutStruct->maximumWidth = maximumBlockWidth;
+@@ -3374,5 +3448,5 @@ void QTextDocumentLayoutPrivate::layoutFlow(QTextFrame::Iterator it, QTextLayout
+             //qDebug("layout done!");
+             currentLazyLayoutPosition = -1;
+-            QCheckPoint cp;
++            QCheckPoint cp = section;
+             cp.y = layoutStruct->y;
+             cp.positionInFrame = docPrivate->length();
+diff --git a/src/gui/text/qabstracttextdocumentlayout.cpp b/src/gui/text/qabstracttextdocumentlayout.cpp
+index 3e5144b..679c293 100644
+--- a/src/gui/text/qabstracttextdocumentlayout.cpp
++++ b/src/gui/text/qabstracttextdocumentlayout.cpp
+@@ -624,4 +624,20 @@ QTextFormat QAbstractTextDocumentLayout::formatAt(const QPointF &pos) const
+ QTextBlock QAbstractTextDocumentLayout::blockWithMarkerAt(const QPointF &pos) const
+ {
++    // Plain text uses only a few shared formats. Without a block marker in
++    // any of them, no paragraph can be a hit. Keep Qt's normal hit testing
++    // for documents with markers, including formatted lists.
++    if (document()->property("_notex_incremental_layout").toBool()) {
++        const auto formats = document()->allFormats();
++        bool hasMarker = false;
++        for (const auto &format : formats) {
++            if (format.hasProperty(QTextFormat::BlockMarker)) {
++                hasMarker = true;
++                break;
++            }
++        }
++        if (!hasMarker)
++            return QTextBlock();
++    }
++
+     QTextBlock block = document()->firstBlock();
+     while (block.isValid()) {

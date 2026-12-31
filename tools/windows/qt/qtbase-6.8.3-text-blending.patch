@@ -1,0 +1,126 @@
+Qt Base 6.8.3 changes for NoteX, 2026-12-31
+SPDX-License-Identifier: LGPL-3.0-only
+Copyright (C) 2018 Intel Corporation.
+Copyright (C) 2022 The Qt Company Ltd.
+Changes Copyright (C) 2026 alex4280
+See LGPL-3.0-only.txt and GPL-3.0-only.txt in this directory.
+
+diff --git a/src/gui/painting/qdrawhelper.cpp b/src/gui/painting/qdrawhelper.cpp
+index 51bc4a5..afc8cd3 100644
+--- a/src/gui/painting/qdrawhelper.cpp
++++ b/src/gui/painting/qdrawhelper.cpp
+@@ -8,6 +8,7 @@
+ #include <qguiapplication.h>
+ #include <qatomic.h>
+ #include <private/qcolortransform_p.h>
++#include <private/qcolortrc_p.h>
+ #include <private/qcolortrclut_p.h>
+ #include <private/qdrawhelper_p.h>
+ #include <private/qdrawhelper_x86_p.h>
+@@ -5542,11 +5543,73 @@ void qt_alphamapblit_quint16(QRasterBuffer *rasterBuffer,
+     }
+ }
+
++#ifdef Q_OS_WIN
++static const QColorTrcLut *noteXTextColorProfile(const QColorSpace &colorSpace)
++{
++    static const bool enabled = qEnvironmentVariableIntValue("NOTEX_QT_TEXT_CONTRAST") == 2;
++    if (!enabled || (colorSpace.isValid()
++        && (colorSpace.primaries() != QColorSpace::Primaries::SRgb
++            || colorSpace.transferFunction() != QColorSpace::TransferFunction::SRgb)))
++        return nullptr;
++
++    static const auto profile = QColorTrcLut::fromTrc(QColorTransferFunction::fromSRgb());
++    return profile.get();
++}
++
++static inline int noteXTextLuminance(QRgba64 linear)
++{
++    return (54 * linear.red() + 183 * linear.green() + 19 * linear.blue() + 128) >> 8;
++}
++
++static void blendNoteXTextRow(const uchar *map, int width, QRgba64 linearText,
++                             QRgb *dest, QRgb text, const QColorTrcLut &profile)
++{
++    const int textLuminance = noteXTextLuminance(linearText);
++    QRgb background = 0;
++    QRgba64 linearBackground{};
++    int luminanceDifference = 0;
++    for (int i = 0; i < width; ++i) {
++        const uint coverage = map[i];
++        if (!coverage)
++            continue;
++        // Preserve endpoints and use source-over for layers awaiting a backdrop.
++        if (coverage == 255 || qAlpha(dest[i]) != 255) {
++            blend_pixel(dest[i], text, coverage);
++            continue;
++        }
++        if (dest[i] != background) {
++            background = dest[i];
++            linearBackground = profile.toLinear64(background);
++            luminanceDifference = noteXTextLuminance(linearBackground) - textLuminance;
++        }
++        // The faintest quarter keeps the original blend. Between quarter and
++        // half coverage, gradually restore the weight of dark strokes.
++        const int strokeCoverage = qBound(0, int(coverage) - 64, 64);
++        const int strokeRecovery = qMax(0, luminanceDifference) * strokeCoverage / 128;
++        const int densityCorrection = qMin(65535, 3 * luminanceDifference / 4 + strokeRecovery);
++        const uint alpha = coverage * 257;
++        const int partialCoverage = int(qt_div_65535(alpha * (65535 - alpha)));
++        const uint weight = uint(int(alpha) + densityCorrection * partialCoverage / 65535);
++        dest[i] = profile.fromLinear64(interpolate65535(
++            linearText, weight, linearBackground, 65535 - weight));
++    }
++}
++#endif
++
+ static void qt_alphamapblit_argb32_oneline(const uchar *map,
+                                            int mapWidth, const QRgba64 &srcColor,
+                                            quint32 *dest, const quint32 c,
+-                                           const QColorTrcLut *colorProfile)
++                                           const QColorTrcLut *colorProfile,
++                                           const QColorTrcLut *noteXProfile = nullptr)
+ {
++#ifdef Q_OS_WIN
++    if (noteXProfile) {
++        blendNoteXTextRow(map, mapWidth, srcColor, dest, c, *noteXProfile);
++        return;
++    }
++#else
++    Q_UNUSED(noteXProfile);
++#endif
+     for (int i = 0; i < mapWidth; ++i)
+         alphamapblend_argb32(dest + i, map[i], srcColor, c, colorProfile);
+ }
+@@ -5572,10 +5635,20 @@ static void qt_alphamapblit_argb32(QRasterBuffer *rasterBuffer,
+     if (colorProfile && color.isOpaque())
+         srcColor = colorProfile->toLinear(srcColor);
+
++    const QColorTrcLut *noteXProfile = nullptr;
++#ifdef Q_OS_WIN
++    if (!useGammaCorrection && color.isOpaque()) {
++        noteXProfile = noteXTextColorProfile(rasterBuffer->colorSpace);
++        if (noteXProfile)
++            srcColor = noteXProfile->toLinear64(c);
++    }
++#endif
++
+     if (!clip) {
+         quint32 *dest = reinterpret_cast<quint32*>(rasterBuffer->scanLine(y)) + x;
+         while (--mapHeight >= 0) {
+-            qt_alphamapblit_argb32_oneline(map, mapWidth, srcColor, dest, c, colorProfile);
++            qt_alphamapblit_argb32_oneline(map, mapWidth, srcColor, dest, c, colorProfile,
++                                          noteXProfile);
+             dest += destStride;
+             map += mapStride;
+         }
+@@ -5595,7 +5668,8 @@ static void qt_alphamapblit_argb32(QRasterBuffer *rasterBuffer,
+                 const QT_FT_Span &clip = line.spans[i];
+                 int start = qMax<int>(x, clip.x);
+                 int end = qMin<int>(x + mapWidth, clip.x + clip.len);
+-                qt_alphamapblit_argb32_oneline(map + start - x, end - start, srcColor, dest + start, c, colorProfile);
++                qt_alphamapblit_argb32_oneline(map + start - x, end - start, srcColor, dest + start,
++                                              c, colorProfile, noteXProfile);
+             } // for (yp -> bottom)
+             map += mapStride;
+         }

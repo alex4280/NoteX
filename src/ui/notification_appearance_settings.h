@@ -8,7 +8,7 @@ class QByteArray;
 
 namespace notex::ui {
 
-// Общие цвета, рамки и тени уведомлений в пределах запуска. Шрифт и цвет текста
+// Общие цвета, рамки и тени уведомлений во всех окнах. Шрифт и цвет текста
 // остаются настройками окна; скругления используют существующие CornerRadiusRole.
 struct NotificationSurfaceAppearance final {
     QColor background{QStringLiteral("#f5f5f5")};

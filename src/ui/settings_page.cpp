@@ -3258,10 +3258,9 @@ void SettingsPage::indexSettings() {
     QSet<QString> groups;
     const auto add = [&](const QString& title, const QString& entryPath, const QString& name,
                          const QStringList& sections, const QString& terms = {}) {
-        entries_.append(
-            {nullptr, title, entryPath,
-             tr("Изменения действуют во всех окнах текущего запуска.") + QLatin1Char(' ') + terms,
-             developerCategory_, name, sections});
+        entries_.append({nullptr, title, entryPath,
+                         tr("Изменения действуют во всех окнах.") + QLatin1Char(' ') + terms,
+                         developerCategory_, name, sections});
     };
     QHash<QString, QString> parameterGroups;
     for (const auto& parameter : settingsAppearanceParameters())

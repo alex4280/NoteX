@@ -3693,11 +3693,9 @@ void MainWindow::setSettingsSaveHandler(std::function<bool()> handler) {
 }
 
 QVariantMap MainWindow::persistentSettingsValues() const {
-    auto values = settingsValues();
-    values.insert(QStringLiteral("geometry"), saveGeometry());
-    values.insert(QStringLiteral("fullScreenReturnState"),
-                  static_cast<int>(windowStateBeforeFullScreen_));
-    values.insert(QStringLiteral("fullScreenReturnGeometry"), normalGeometryBeforeFullScreen_);
+    auto values = settingsValues(ApplicationTheme::Light);
+    values.insert(QStringLiteral("darkColors"), darkThemeColorChanges(*this));
+    values.insert(QStringLiteral("darkTitleColors"), darkThemeColorChanges(*titleBar_));
     return values;
 }
 
@@ -3716,25 +3714,19 @@ void MainWindow::restoreSettings(const QVariantMap& values) {
             target = value.value<QFont>();
         }
     };
-    const auto restoreColor = [](QColor& target, const QVariantMap& group, const char* key) {
-        const auto value = group.value(QString::fromLatin1(key)).value<QColor>();
-        if (value.isValid()) {
-            target = value;
-        }
-    };
+    restoreDarkThemeColors(*this, values.value(QStringLiteral("darkColors")).toMap());
     restoreFont(baseFont_, editor, "font");
     restoreFont(lineNumberFont_, editor, "lineNumberFont");
     restoreFont(notificationFont_, notification, "font");
-    const auto restoreThemeColor = [&](const QVariantMap& group, const char* field, const char* key,
-                                       const QColor& darkDefault) {
+    const auto restoreLightColor = [&](const QVariantMap& group, const char* field,
+                                       const char* key) {
         const auto color = group.value(QLatin1String(field)).value<QColor>();
         if (color.isValid())
-            setThemeColor(*this, key, color, darkDefault);
+            setProperty(key, color);
     };
-    restoreThemeColor(editor, "textColor", kEditorTextProperty, darkPalette::text);
-    restoreThemeColor(editor, "lineNumberTextColor", kLineNumberColorProperty,
-                      darkPalette::secondaryText);
-    restoreThemeColor(notification, "textColor", kNotificationTextProperty, darkPalette::text);
+    restoreLightColor(editor, "textColor", kEditorTextProperty);
+    restoreLightColor(editor, "lineNumberTextColor", kLineNumberColorProperty);
+    restoreLightColor(notification, "textColor", kNotificationTextProperty);
     wordWrapAction_->setChecked(
         editor.value(QStringLiteral("wordWrap"), wordWrapAction_->isChecked()).toBool());
     lineNumbersAction_->setChecked(
@@ -3750,10 +3742,10 @@ void MainWindow::restoreSettings(const QVariantMap& values) {
             .toMap()
             .value(QStringLiteral("closeOnTabSwitch"), false)
             .toBool());
-    QFont statusFont = statusBar()->font();
+    QFont statusFont = statusBar()->property("notexStatusBarVisualFont").value<QFont>();
     restoreFont(statusFont, status, "font");
     applyStatusBarFont(statusFont);
-    restoreThemeColor(status, "textColor", kStatusTextProperty, darkPalette::secondaryText);
+    restoreLightColor(status, "textColor", kStatusTextProperty);
     const QColor statusColor = statusTextColor();
     QPalette statusPalette = statusBar()->palette();
     setPaletteTextColor(statusPalette, statusColor);
@@ -3769,31 +3761,15 @@ void MainWindow::restoreSettings(const QVariantMap& values) {
     restoreFont(inactiveFont, tabs, "inactiveFont");
     tabBar_->setActiveTabLabelFont(activeFont);
     tabBar_->setInactiveTabLabelFont(inactiveFont);
-    auto colors = titleBar_->colorScheme();
-    const auto title = values.value(QStringLiteral("titleBarColors")).toMap();
-    for (const auto& field : kTitleBarColorFields) {
-        restoreColor(colors.*field.value, title, field.key);
-    }
-    titleBar_->setColorScheme(colors);
-    const auto hiddenColors = values.constFind(QStringLiteral("hiddenCommandBarColors"));
-    if (hiddenColors != values.cend()) {
-        titleBar_->setHiddenCommandBarColors(hiddenColors->toMap());
-    }
+    titleBar_->restoreColors(values.value(QStringLiteral("titleBarColors")).toMap(),
+                             values.value(QStringLiteral("hiddenCommandBarColors")).toMap(),
+                             values.value(QStringLiteral("darkTitleColors")).toMap());
     findDialog_->restoreSettings(values.value(QStringLiteral("search")).toMap());
     setZoomPercent(values.value(QStringLiteral("zoomPercent"), zoomPercent_).toInt());
     setWindowFlag(Qt::WindowStaysOnTopHint,
                   presentation.value(QStringLiteral("alwaysOnTop"), false).toBool());
     alwaysOnTopAction_->setChecked(windowFlags().testFlag(Qt::WindowStaysOnTopHint));
-    const auto geometry = values.value(QStringLiteral("geometry")).toByteArray();
-    if (!geometry.isEmpty()) {
-        restoreGeometry(geometry); // Qt переносит окно на доступный экран после смены компьютера.
-    }
-    windowStateBeforeFullScreen_ =
-        Qt::WindowStates::fromInt(
-            values.value(QStringLiteral("fullScreenReturnState"), 0).toInt()) &
-        Qt::WindowMaximized;
-    normalGeometryBeforeFullScreen_ =
-        values.value(QStringLiteral("fullScreenReturnGeometry"), normalGeometry()).toRect();
+    normalGeometryBeforeFullScreen_ = geometry();
     if (presentation.value(QStringLiteral("fullScreen"), false).toBool()) {
         setWindowState(windowState() | Qt::WindowFullScreen);
     }
@@ -3820,7 +3796,8 @@ QVariantMap MainWindow::settingsValues(const ApplicationTheme theme) const {
              {QStringLiteral("currentLineHighlight"), currentLineHighlightAction_->isChecked()}}},
         {QStringLiteral("statusBar"),
          QVariantMap{{QStringLiteral("visible"), statusBarAction_->isChecked()},
-                     {QStringLiteral("font"), statusBar()->font()},
+                     {QStringLiteral("font"),
+                      statusBar()->property("notexStatusBarVisualFont").value<QFont>()},
                      {QStringLiteral("textColor"), statusTextColor(theme)}}},
         {QStringLiteral("tabs"),
          QVariantMap{{QStringLiteral("activeFont"), tabBar_->activeTabLabelFont()},
@@ -3924,7 +3901,8 @@ void MainWindow::chooseInterfaceFont() {
 void MainWindow::chooseStatusBarFont() {
     showSettingsPage();
     settingsPage_->editFont(
-        tr("Шрифт строки состояния"), statusBar()->font(), statusTextColor(),
+        tr("Шрифт строки состояния"),
+        statusBar()->property("notexStatusBarVisualFont").value<QFont>(), statusTextColor(),
         [this](const QFont& selected, const QColor& color) {
             const QFont statusFont = managedLogicalPixelFont(normalizedUserInterfaceFont(selected),
                                                              selected.hintingPreference());

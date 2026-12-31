@@ -48,6 +48,7 @@ void setThemeColor(QObject& owner, const QByteArray& key, const QColor& color,
                                                 ApplicationTheme theme = applicationTheme());
 void setThemeAppearanceValues(QObject& owner, const QByteArray& property, const QVariantMap& values,
                               const QVariantMap& darkDefaults);
+void restoreDarkThemeColors(QObject& owner, const QVariantMap& changes);
 [[nodiscard]] QVariantMap darkThemeColorChanges(const QObject& owner);
 
 // Меняет цвет доступного текста, сохраняя фон, выделение и вид отключённых элементов.

@@ -1795,8 +1795,7 @@ SettingsPushButton* createAppearanceChoiceButton(QWidget* parent,
     button->setObjectName(QStringLiteral("settingsThemeParameter_") + parameter.key);
     button->setAccessibleName(parameter.label);
     button->setAccessibleDescription(
-        text("Меню настроек → %1. Изменения действуют во всех окнах текущего запуска.")
-            .arg(parameter.group));
+        text("Меню настроек → %1. Изменения действуют во всех окнах.").arg(parameter.group));
     return button;
 }
 
@@ -2030,7 +2029,7 @@ QWidget* createSettingsAppearancePage(QWidget* parent) {
                 control->setObjectName(QStringLiteral("settingsThemeParameter_") + parameter.key);
                 control->setAccessibleName(parameter.label);
                 control->setAccessibleDescription(
-                    text("Меню настроек → %1. Изменения действуют во всех окнах текущего запуска.")
+                    text("Меню настроек → %1. Изменения действуют во всех окнах.")
                         .arg(parameter.group));
                 if (auto* toggle = dynamic_cast<SettingsSwitch*>(control)) {
                     form->insertRow(toggleRows[form]++, parameter.label, toggle);

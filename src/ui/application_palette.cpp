@@ -228,6 +228,10 @@ void setThemeAppearanceValues(QObject& owner, const QByteArray& property, const 
     }
 }
 
+void restoreDarkThemeColors(QObject& owner, const QVariantMap& changes) {
+    storeDarkColors(owner, changes);
+}
+
 QVariantMap darkThemeColorChanges(const QObject& owner) {
     return owner.property(kDarkColorsProperty).toMap();
 }

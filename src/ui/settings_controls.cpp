@@ -2412,7 +2412,7 @@ SettingsColorEditor::SettingsColorEditor(QWidget* parent) : QWidget(parent) {
     auto* swatchLayout = new QVBoxLayout(swatchContainer);
     swatchLayout->addWidget(swatch_);
     layout->addWidget(swatchContainer);
-    auto* paletteNotice = new QLabel(tr("Пользовательские цвета — только в текущем запуске"), this);
+    auto* paletteNotice = new QLabel(tr("Пользовательские цвета сохраняются автоматически"), this);
     setSettingsTextRole(paletteNotice, QStringLiteral("Пояснения"));
     layout->addWidget(paletteNotice);
     auto* palette = new QGridLayout;

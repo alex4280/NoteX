@@ -49,6 +49,8 @@ class TitleBar final : public QWidget {
     [[nodiscard]] QVariantMap
     hiddenCommandBarColors(ApplicationTheme theme = applicationTheme()) const;
     void setHiddenCommandBarColors(const QVariantMap& overrides);
+    void restoreColors(const QVariantMap& light, const QVariantMap& hidden,
+                       const QVariantMap& dark);
     void refreshColorScheme();
     void applyCornerRadiusSettings(const QApplication& application);
     void setNativeHoveredArea(WindowFrameArea area);

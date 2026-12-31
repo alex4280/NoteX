@@ -83,6 +83,7 @@ defaultMessageButtonAppearance(ApplicationTheme theme = applicationTheme());
 void setMessageAppearance(QApplication& application, MessageKind kind,
                           const MessageAppearance& appearance);
 [[nodiscard]] bool isMessageAppearanceProperty(const QByteArray& name);
+[[nodiscard]] QVariantMap messageAppearanceValues(const MessageAppearance& appearance);
 
 // Только отличия от стандартного оформления, со стабильными ID сообщений и кнопок.
 // JSON содержит default/current, цвета #AARRGGBB и размеры в логических px.

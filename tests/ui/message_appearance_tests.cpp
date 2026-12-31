@@ -1596,7 +1596,7 @@ void MessageAppearanceTests::uiSettingsDoNotWriteLegacyFiles() {
         auto* status = dialog.findChild<QLabel*>(QStringLiteral("messageAppearanceStatus"));
         QVERIFY(radius && status);
         QCOMPARE(radius->value(), 12);
-        QVERIFY(status->text().contains(QString::fromUtf8("только в текущем запуске")));
+        QVERIFY(status->text().contains(QString::fromUtf8("при закрытии окна")));
         radius->setValue(22);
     }
     QVERIFY(legacy.open(QIODevice::ReadOnly));

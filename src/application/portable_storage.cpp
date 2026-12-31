@@ -6,6 +6,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
+#include <QSaveFile>
 #include <QSettings>
 #include <QTemporaryFile>
 
@@ -35,15 +37,15 @@ void configure(QSettings& settings) {
     settings.setAtomicSyncRequired(true);
 }
 
+constexpr int maximumSize = 4 * 1024 * 1024;
+const QByteArray header("[General]\nformatVersion=2\n[Settings]\n");
+
+// Qt 6.8 сохраняет оси и OpenType, но не маску наследуемых атрибутов QFont.
 QVariant encodeValue(const QVariant& value) {
     if (value.metaType().id() == QMetaType::QFont) {
-        // Вложенные QVariant QSettings сериализует старой версией QDataStream.
-        // Отдельная версия сохраняет OpenType features и оси вариативных шрифтов Qt 6.8.
-        QByteArray bytes;
-        QDataStream stream(&bytes, QIODevice::WriteOnly);
-        stream.setVersion(QDataStream::Qt_6_8);
-        stream << value;
-        return QVariantMap{{QStringLiteral("_notexFont"), bytes}};
+        const auto font = value.value<QFont>();
+        return QVariantMap{{QStringLiteral("_notexFont"), font},
+                           {QStringLiteral("resolveMask"), font.resolveMask()}};
     }
     if (value.metaType().id() == QMetaType::QVariantMap) {
         auto map = value.toMap();
@@ -60,10 +62,19 @@ QVariant encodeValue(const QVariant& value) {
     return value;
 }
 
-QVariant decodeValue(const QVariant& value, bool& valid) {
+QVariant decodeValue(const QVariant& value, bool& valid, bool legacy) {
     if (value.metaType().id() == QMetaType::QVariantMap) {
         auto map = value.toMap();
-        if (map.size() == 1 && map.contains(QStringLiteral("_notexFont"))) {
+        if (!legacy && map.contains(QStringLiteral("_notexFont"))) {
+            const auto stored = map.value(QStringLiteral("_notexFont"));
+            const auto mask = map.value(QStringLiteral("resolveMask"));
+            valid = valid && stored.metaType().id() == QMetaType::QFont &&
+                    mask.metaType().id() == QMetaType::UInt;
+            auto font = stored.value<QFont>();
+            font.setResolveMask(mask.toUInt());
+            return font;
+        }
+        if (legacy && map.size() == 1 && map.contains(QStringLiteral("_notexFont"))) {
             QDataStream stream(map.value(QStringLiteral("_notexFont")).toByteArray());
             stream.setVersion(QDataStream::Qt_6_8);
             QVariant font;
@@ -73,13 +84,13 @@ QVariant decodeValue(const QVariant& value, bool& valid) {
             return font;
         }
         for (auto it = map.begin(); it != map.end(); ++it)
-            it.value() = decodeValue(it.value(), valid);
+            it.value() = decodeValue(it.value(), valid, legacy);
         return map;
     }
     if (value.metaType().id() == QMetaType::QVariantList) {
         auto list = value.toList();
         for (auto& item : list)
-            item = decodeValue(item, valid);
+            item = decodeValue(item, valid, legacy);
         return list;
     }
     return value;
@@ -174,31 +185,64 @@ StorageResult PortableStorage::load() const {
     if (redirected(QFileInfo(dataDirectory())) || redirected(QFileInfo(settingsFilePath()))) {
         return failure(settingsFilePath(), text("Перенаправление служебного пути запрещено."));
     }
-    if (!QFileInfo::exists(settingsFilePath())) {
+    const QFileInfo info(settingsFilePath());
+    if (!info.exists()) {
         return {};
     }
+    if (!info.isFile())
+        return failure(settingsFilePath(), text("Ожидался обычный файл настроек."));
     QFile file(settingsFilePath());
     if (!file.open(QIODevice::ReadOnly)) {
         return failure(settingsFilePath(), file.errorString());
     }
+    const auto damaged = [&] {
+        return failure(settingsFilePath(), text("Неизвестный или повреждённый формат настроек. "
+                                                "Исходный файл сохранён без изменений."));
+    };
+    if (file.size() > maximumSize)
+        return damaged();
+    const auto bytes = file.read(maximumSize + 1);
+    if (bytes.size() != file.size() || file.error() != QFileDevice::NoError)
+        return damaged();
+    bool valid = true;
+    if (bytes.startsWith(header)) {
+        const auto lines = bytes.sliced(header.size()).split('\n');
+        if (lines.size() != 3 || !lines[2].isEmpty() || !lines[0].startsWith("values="))
+            return damaged();
+        const auto payload = lines[0].sliced(7);
+        if (lines[1] !=
+            "sha256=" + QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex())
+            return damaged();
+        QDataStream stream(
+            QByteArray::fromBase64(payload, QByteArray::AbortOnBase64DecodingErrors));
+        stream.setVersion(QDataStream::Qt_6_8);
+        QVariantMap values;
+        stream >> values;
+        if (stream.status() != QDataStream::Ok || !stream.atEnd())
+            return damaged();
+        for (const auto& key : {QStringLiteral("application"), QStringLiteral("window")}) {
+            if (values.value(key).metaType().id() != QMetaType::QVariantMap)
+                return damaged();
+        }
+        const auto result = decodeValue(values, valid, false).toMap();
+        return valid ? StorageResult{result, {}} : damaged();
+    }
+    // Версия 1 использовала вложенные @Variant и отдельный поток для шрифта.
+    if (!bytes.contains("formatVersion=1") || bytes.contains('\0'))
+        return damaged();
     QSettings settings(settingsFilePath(), QSettings::IniFormat);
     configure(settings);
     const QVariant version = settings.value(QStringLiteral("formatVersion"));
     const QVariant application = settings.value(QStringLiteral("Settings/application"));
     const QVariant window = settings.value(QStringLiteral("Settings/window"));
-    if (settings.status() != QSettings::NoError || version.toInt() != 1 ||
+    if (settings.status() != QSettings::NoError || version.toString() != QStringLiteral("1") ||
         application.metaType().id() != QMetaType::QVariantMap ||
         window.metaType().id() != QMetaType::QVariantMap) {
-        return failure(settingsFilePath(), text("Неизвестный или повреждённый формат настроек. "
-                                                "Исходный файл сохранён без изменений."));
+        return damaged();
     }
-    bool valid = true;
-    const QVariantMap values{{QStringLiteral("application"), decodeValue(application, valid)},
-                             {QStringLiteral("window"), decodeValue(window, valid)}};
-    if (!valid)
-        return failure(settingsFilePath(),
-                       text("Повреждены данные шрифта. Исходный файл сохранён без изменений."));
-    return {values, {}};
+    const QVariantMap values{{QStringLiteral("application"), decodeValue(application, valid, true)},
+                             {QStringLiteral("window"), decodeValue(window, valid, true)}};
+    return valid ? StorageResult{values, {}} : damaged();
 }
 
 StorageResult PortableStorage::save(const QVariantMap& values) const {
@@ -210,25 +254,53 @@ StorageResult PortableStorage::save(const QVariantMap& values) const {
         const auto previous = load();
         if (!previous.succeeded())
             return previous;
+        QFile original(settingsFilePath());
+        if (!original.open(QIODevice::ReadOnly))
+            return failure(settingsFilePath(), original.errorString());
+        if (original.peek(header.size()) != header) {
+            // QFile::copy никогда не заменяет существующую резервную копию.
+            const auto backup = settingsFilePath() + QStringLiteral(".v1.bak");
+            const QFileInfo info(backup);
+            if (redirected(info) || (!info.exists() && !QFile::copy(settingsFilePath(), backup)))
+                return failure(
+                    backup,
+                    text("Не удалось создать копию старых настроек. Исходный файл не изменён."));
+            // Повторная попытка после прерванной миграции использует только точную копию.
+            QFile copy(backup);
+            if (!QFileInfo(backup).isFile() || !copy.open(QIODevice::ReadOnly) ||
+                copy.size() != original.size() ||
+                copy.read(maximumSize + 1) != original.read(maximumSize + 1) ||
+                copy.error() != QFileDevice::NoError || original.error() != QFileDevice::NoError)
+                return failure(
+                    backup,
+                    text("Резервная копия отличается от исходных настроек. Оба файла сохранены."));
+        }
     }
-    // Новый объект не остаётся с отложенной записью после ошибки: sync проверяется здесь.
-    QSettings settings(settingsFilePath(), QSettings::IniFormat);
-    configure(settings);
-    settings.setValue(QStringLiteral("formatVersion"), 1);
-    settings.setValue(QStringLiteral("Settings/application"),
-                      encodeValue(values.value(QStringLiteral("application"), QVariantMap{})));
-    settings.setValue(QStringLiteral("Settings/window"),
-                      encodeValue(values.value(QStringLiteral("window"), QVariantMap{})));
-    settings.sync();
-    if (settings.status() != QSettings::NoError) {
-        return failure(settingsFilePath(), text("Не удалось завершить атомарную запись настроек."));
-    }
+    QByteArray bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_8);
+    auto groups = values;
+    for (const auto& key : {QStringLiteral("application"), QStringLiteral("window")})
+        if (!groups.contains(key))
+            groups.insert(key, QVariantMap{});
+    stream << encodeValue(groups).toMap();
+    const auto payload = bytes.toBase64();
+    const auto ini = header + "values=" + payload + "\nsha256=" +
+                     QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex() + '\n';
+    if (stream.status() != QDataStream::Ok || ini.size() > maximumSize)
+        return failure(settingsFilePath(), text("Не удалось подготовить данные настроек."));
+    QSaveFile file(settingsFilePath());
+    if (!file.open(QIODevice::WriteOnly) || file.write(ini) != ini.size() || !file.commit())
+        return failure(settingsFilePath(), file.errorString());
     return {};
 }
 
 StorageResult PortableStorage::loadLegacyMessages() const {
     const QString path = legacyMessagesFilePath();
-    if (!QFileInfo::exists(path)) {
+    const QFileInfo info(path);
+    if (redirected(info) || (info.exists() && (!info.isFile() || info.size() > maximumSize)))
+        return failure(path, text("Не удалось проверить прежний файл настроек сообщений."));
+    if (!info.exists()) {
         return {};
     }
     QFile file(path);

@@ -838,6 +838,14 @@ void TitleBar::setColorScheme(const TitleBarColorScheme& colors) {
     emit colorSettingsChanged();
 }
 
+void TitleBar::restoreColors(const QVariantMap& light, const QVariantMap& hidden,
+                             const QVariantMap& dark) {
+    setProperty(kTitleColorsProperty, light);
+    hiddenCommandBarColors_ = hidden;
+    restoreDarkThemeColors(*this, dark);
+    refreshColorScheme();
+}
+
 void TitleBar::refreshColorScheme() {
     const auto colors = commandBarHidden(*qApp) ? hiddenCommandBarColorScheme() : colorScheme();
     for (const auto& field : kTitleBarColorFields) {

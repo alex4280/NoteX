@@ -244,6 +244,10 @@ void setMessageAppearance(QApplication& application, const MessageKind kind,
 
 bool isMessageAppearanceProperty(const QByteArray& name) { return name.startsWith(kPrefix); }
 
+QVariantMap messageAppearanceValues(const MessageAppearance& appearance) {
+    return values(appearance);
+}
+
 QJsonObject messageAppearanceChanges(const QApplication& application) {
     QJsonObject messages;
     for (int index = 0; index < static_cast<int>(MessageKind::Count); ++index) {

@@ -1,4 +1,5 @@
 #include "application/application_coordinator.h"
+#include "application/portable_settings.h"
 #include "application/portable_storage.h"
 #include "application/single_instance_channel.h"
 #ifdef Q_OS_WIN
@@ -77,7 +78,27 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    notex::application::PortableSettings settings(storage, application);
+    const auto loaded = settings.load();
+    if (!loaded.succeeded()) {
+        showStorageError(loaded.error +
+                         QObject::tr("\n\nВ этом запуске изменения настроек не будут сохранены."));
+    }
     notex::application::ApplicationCoordinator coordinator;
+    if (loaded.succeeded()) {
+        QObject::connect(&coordinator, &notex::application::ApplicationCoordinator::windowCreated,
+                         &coordinator, [&](notex::ui::MainWindow* window) {
+                             settings.restoreWindow(*window);
+                             window->setSettingsSaveHandler([&, window] {
+                                 const auto saved = settings.saveWindow(*window);
+                                 if (!saved.succeeded())
+                                     showStorageError(
+                                         QObject::tr("Не удалось сохранить настройки.\n\n") +
+                                         saved.error);
+                                 return true;
+                             });
+                         });
+    }
 #ifdef Q_OS_WIN
     notex::application::UpdateService updates(coordinator, storage);
     if (!updates.start())

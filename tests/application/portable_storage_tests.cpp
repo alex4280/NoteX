@@ -4,20 +4,32 @@
 #include "core/document_file.h"
 #include "support/test_artifacts.h"
 #include "ui/animation_settings.h"
+#include "ui/appearance_color_settings.h"
 #include "ui/application_palette.h"
 #include "ui/command_bar.h"
 #include "ui/context_menu_style.h"
+#include "ui/corner_radius_settings.h"
 #include "ui/custom_color_palette.h"
 #include "ui/document_settings.h"
+#include "ui/document_view.h"
+#include "ui/editor_shadow_settings.h"
+#include "ui/find_panel_appearance_settings.h"
 #include "ui/logical_pixel_font.h"
 #include "ui/main_window.h"
 #include "ui/menu_visibility_settings.h"
 #include "ui/message_appearance_settings.h"
+#include "ui/notification_appearance_settings.h"
 #include "ui/platform/file_dialog.h"
+#include "ui/settings_appearance.h"
 #include "ui/settings_changes.h"
 #include "ui/settings_controls.h"
+#include "ui/smooth_scroll.h"
+#include "ui/status_bar_settings.h"
+#include "ui/text_editor.h"
+#include "ui/title_bar.h"
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QLineEdit>
 #include <QMimeData>
 
 #include <QAction>
@@ -124,6 +136,55 @@ bool copyPackage(const QString& source, const QString& destination) {
 }
 #endif
 
+// Обходим реестры UI, чтобы новые роли и параметры попадали в проверку
+// автоматически. Страницы и редакторы настроек в этом процессе не создаются.
+void changeRegisteredSettings() {
+    for (const auto mode : {ApplicationThemeMode::Dark, ApplicationThemeMode::Light}) {
+        setApplicationThemeMode(*qApp, mode);
+        const auto color = mode == ApplicationThemeMode::Dark ? QColor(20, 32, 18, 211)
+                                                              : QColor(231, 202, 189, 199);
+        for (int i = 0; i < static_cast<int>(AppearanceColorRole::Count); ++i)
+            setAppearanceColor(*qApp, static_cast<AppearanceColorRole>(i), color);
+        for (int i = 0; i < static_cast<int>(MessageKind::Count); ++i) {
+            const auto kind = static_cast<MessageKind>(i);
+            auto value = messageAppearance(*qApp, kind);
+            value.backdrop.blurEnabled = true;
+            value.backdrop.blurTintColor = color;
+            for (auto& button : value.buttons)
+                button.hoverColor = color;
+            setMessageAppearance(*qApp, kind, value);
+        }
+        for (const auto& item : settingsAppearanceParameters()) {
+            QVariant value;
+            switch (item.kind) {
+            case SettingsAppearanceKind::Color:
+                value = color;
+                break;
+            case SettingsAppearanceKind::Number:
+                value = item.initial.toInt() == item.minimum ? item.maximum : item.minimum;
+                break;
+            case SettingsAppearanceKind::Font:
+                value = defaultSegoeFont(21);
+                break;
+            case SettingsAppearanceKind::Toggle:
+                value = !item.initial.toBool();
+                break;
+            }
+            setSettingsAppearanceValue(*qApp, item.key, value);
+        }
+    }
+    for (const auto& profile : scrollProfiles())
+        for (const auto axis : {Qt::Horizontal, Qt::Vertical})
+            if (profile.directions.testFlag(axis))
+                setScrollSettings(profile.id, axis, {false, 316, 126});
+    for (int i = 0; i < static_cast<int>(CornerRadiusRole::Count); ++i)
+        setCornerRadius(*qApp, static_cast<CornerRadiusRole>(i), 3.75);
+    for (int i = 0; i < static_cast<int>(AnimationRole::Count); ++i)
+        setAnimationSettings(*qApp, static_cast<AnimationRole>(i),
+                             {false, 363, QEasingCurve::Linear});
+    setAnimationsEnabled(*qApp, false);
+}
+
 int probe(const QString& root, const QString& mode) {
     const PortableStorage storage(root);
     storage.configureQtSettings();
@@ -135,9 +196,58 @@ int probe(const QString& root, const QString& mode) {
     if (!loaded.succeeded()) {
         return 3;
     }
+    if (mode == "registry")
+        changeRegisteredSettings();
     MainWindow window;
     settings.restoreWindow(window);
     if (mode == QStringLiteral("change")) {
+        setApplicationThemeMode(*qApp, ApplicationThemeMode::Light);
+        auto font = qApp->font();
+        font.setPixelSize(18);
+        font.setHintingPreference(QFont::PreferFullHinting);
+        font.setVariableAxis(QFont::Tag("wght"), 450.0f);
+        font.setFeature(QFont::Tag("liga"), 1);
+        font.setLetterSpacing(QFont::AbsoluteSpacing, 0.5);
+        qApp->setFont(font);
+        setInterfaceTextColor(*qApp, QColor("#172535"));
+        setTextRasterization(*qApp, TextRasterization::DirectWriteGray);
+        setFindPanelFieldFont(*qApp, font);
+        setFindPanelFieldShadowWidth(*qApp, 8);
+        setAppearanceColor(*qApp, AppearanceColorRole::EditorBackground, QColor("#efefcd"));
+        setContextMenuColor(*qApp, CornerRadiusRole::TabListMenu, ContextMenuColorPart::Selection,
+                            QColor("#dceefd"));
+        setContextMenuShadowWidth(*qApp, CornerRadiusRole::TabListMenu, 11);
+        setEditorShadowIntensity(*qApp, 13);
+        setCornerRadius(*qApp, CornerRadiusRole::TabListMenu, 7.5);
+        setSettingsAppearanceValue(*qApp, QStringLiteral("Общие.categoryGap"), 9);
+        setScrollSettings(QStringLiteral("documentTabs"), Qt::Horizontal, {false, 413, 137});
+        qApp->setProperty("notexSettingsChangesAdditionalInstruction", false);
+        StatusBarSettings layout;
+        layout.statistics.order.move(0, 3);
+        layout.statistics.hidden.insert("lineCountLabel");
+        layout.format.visible = false;
+        layout.format.order.move(1, 0);
+        layout.pathOnRight = true;
+        layout.reloadOnClick = true;
+        setStatusBarSettings(*qApp, layout);
+        auto notification = notificationAppearance(*qApp);
+        notification.panel.background = QColor(16, 23, 45, 99);
+        setNotificationAppearance(*qApp, notification);
+        auto tip = toolTipAppearance(*qApp);
+        tip.panel.radius = 13.5;
+        setToolTipAppearance(*qApp, tip);
+        setToolTipFont(*qApp, font);
+        auto windowValues = window.persistentSettingsValues();
+        auto editor = windowValues.value("editor").toMap();
+        editor["font"] = font;
+        editor["textColor"] = QColor("#412357");
+        windowValues["editor"] = editor;
+        windowValues["zoomPercent"] = 133;
+        windowValues["search"] =
+            QVariantMap{{"caseSensitive", true}, {"wholeWords", true}, {"cyclic", false}};
+        windowValues["hiddenCommandBarColors"] =
+            QVariantMap{{"panelBackground", QColor("#617281")}};
+        window.restoreSettings(windowValues);
         auto documents = documentSettings(*qApp);
         documents.smartCopy = true;
         documents.tabSpaces = 4;
@@ -173,14 +283,66 @@ int probe(const QString& root, const QString& mode) {
         restoreCustomColors(custom);
         window.findChild<QAction*>(QStringLiteral("wordWrapAction"))->setChecked(true);
         window.findChild<QAction*>(QStringLiteral("lineNumbersAction"))->setChecked(false);
-        window.resize(873, 619);
-        if (!settings.saveWindow(window).succeeded()) {
+        setApplicationThemeMode(*qApp, ApplicationThemeMode::Dark);
+        setAppearanceColor(*qApp, AppearanceColorRole::EditorBackground, QColor("#283142"));
+        setInterfaceTextColor(*qApp, QColor("#cba987"));
+        setThemeColor(window, "editor.textColor", QColor("#abcdec"), darkPalette::text);
+        auto* title = window.findChild<TitleBar*>();
+        auto scheme = title->colorScheme();
+        scheme.activeTabText = QColor("#eeeaaa");
+        title->setColorScheme(scheme);
+        title->setHiddenCommandBarColors({{"panelBackground", QColor("#212732")}});
+        auto darkMessage = messageAppearance(*qApp, MessageKind::SaveError);
+        darkMessage.card.background = QColor("#48484a");
+        setMessageAppearance(*qApp, MessageKind::SaveError, darkMessage);
+        setFindPanelColor(*qApp, FindPanelColorPart::Background, QColor("#373747"));
+        setSettingsAppearanceValue(*qApp, QStringLiteral("Поля.placeholder"), QColor("#ababcc"));
+        auto timing = animationTiming(*qApp);
+        timing["hoverDelayMs"] = 95;
+        setAnimationTiming(*qApp, timing);
+        setQtAnimationEffects(*qApp, qtAnimationEffects(*qApp));
+        if (!settings.saveWindow(window).succeeded())
             return 4;
-        }
+    } else if (mode == "reset") {
+        setApplicationThemeMode(*qApp, ApplicationThemeMode::System);
+        setDocumentSettings(*qApp, {});
+        setStatusBarSettings(*qApp, {});
+        resetScrollSettings();
+        window.findChild<QAction*>("wordWrapAction")->setChecked(false);
+        if (!settings.saveWindow(window).succeeded())
+            return 4;
+    } else if ((mode == "resave" || mode == "registry") &&
+               !settings.saveWindow(window).succeeded()) {
+        return 4;
     }
     const auto documents = documentSettings(*qApp);
-    const auto appearance = messageAppearance(*qApp, MessageKind::SaveError);
+    const auto appearance =
+        messageAppearance(*qApp, MessageKind::SaveError, ApplicationTheme::Light);
     const auto report = QJsonObject{
+        {"changes", settingsChanges(*qApp)},
+        {"theme", static_cast<int>(applicationThemeMode())},
+        {"darkBackground",
+         appearanceColor(*qApp, AppearanceColorRole::EditorBackground, ApplicationTheme::Dark)
+             .name()},
+        {"lightBackground",
+         appearanceColor(*qApp, AppearanceColorRole::EditorBackground, ApplicationTheme::Light)
+             .name()},
+        {"darkEditor", window.settingsValues(ApplicationTheme::Dark)
+                           .value("editor")
+                           .toMap()
+                           .value("textColor")
+                           .value<QColor>()
+                           .name()},
+        {"lightEditor", window.settingsValues(ApplicationTheme::Light)
+                            .value("editor")
+                            .toMap()
+                            .value("textColor")
+                            .value<QColor>()
+                            .name()},
+        {"darkMessage", messageAppearance(*qApp, MessageKind::SaveError, ApplicationTheme::Dark)
+                            .card.background.name()},
+        {"status", QJsonObject::fromVariantMap(statusBarSettings(*qApp).values())},
+        {"scroll", QJsonObject::fromVariantMap(scrollSettingsValues())},
         {QStringLiteral("menuHidden"), window.findChild<CommandBar*>()->isHidden()},
         {QStringLiteral("commandOrder"),
          QJsonArray::fromStringList(menuFunctionOrder(*qApp, MenuSurface::CommandBar))},
@@ -188,7 +350,8 @@ int probe(const QString& root, const QString& mode) {
          QJsonArray::fromStringList(menuFunctionOrder(*qApp, MenuSurface::EditorContextMenu))},
         {QStringLiteral("inactiveFontPixels"), inactiveContextMenuFont(*qApp).pixelSize()},
         {QStringLiteral("inactiveFontItalic"), inactiveContextMenuFont(*qApp).italic()},
-        {QStringLiteral("inactiveFontColor"), inactiveContextMenuTextColor(*qApp).name()},
+        {QStringLiteral("inactiveFontColor"),
+         inactiveContextMenuTextColor(*qApp, ApplicationTheme::Light).name()},
         {QStringLiteral("toolbarCopy"),
          menuFunctionVisible(*qApp, MenuSurface::CommandBar, QStringLiteral("copyAction"))},
         {QStringLiteral("menuCopy"),
@@ -208,8 +371,7 @@ int probe(const QString& root, const QString& mode) {
          window.findChild<QAction*>(QStringLiteral("wordWrapAction"))->isChecked()},
         {QStringLiteral("lineNumbers"),
          window.findChild<QAction*>(QStringLiteral("lineNumbersAction"))->isChecked()},
-        {QStringLiteral("width"), window.width()},
-        {QStringLiteral("height"), window.height()}};
+    };
     QTextStream(stdout) << QJsonDocument(report).toJson(QJsonDocument::Compact);
     return 0;
 }
@@ -227,6 +389,9 @@ class PortableStorageTests final : public QObject {
     void qtFileDialogStateStaysInsideData();
     void legacyMessagesAreCopiedAndRetained();
     void corruptSettingsAreNotOverwritten();
+    void previousFormatIsBackedUp();
+    void invalidGroupsAreNotOverwritten();
+    void lastAcceptedWindowWinsWithoutSessionData();
     void invalidSettingsAreRejected_data();
     void invalidSettingsAreRejected();
     void partialDocumentSettingsUseDefaults();
@@ -238,7 +403,7 @@ class PortableStorageTests final : public QObject {
     void userDocumentsRemainUnrestricted();
     void cancelledCloseDoesNotSaveSettings();
     void nativeFileDialogsCancelWithoutQtRegistryWrites();
-    void packagedApplicationUsesSessionSettingsAfterRestart();
+    void packagedApplicationRestoresSettingsAfterRestart();
 };
 
 void PortableStorageTests::pathsIgnoreWorkingDirectory() {
@@ -259,6 +424,19 @@ void PortableStorageTests::iniRoundTripPreservesTypes() {
     const PortableStorage storage(root.path());
     QFont font(QStringLiteral("Consolas"));
     font.setPixelSize(19);
+    font.setStyleName("Bold Italic");
+    font.setWeight(QFont::Bold);
+    font.setItalic(true);
+    font.setUnderline(true);
+    font.setOverline(true);
+    font.setStrikeOut(true);
+    font.setHintingPreference(QFont::PreferNoHinting);
+    font.setStyleStrategy(QFont::NoSubpixelAntialias);
+    font.setStretch(110);
+    font.setCapitalization(QFont::SmallCaps);
+    font.setLetterSpacing(QFont::AbsoluteSpacing, 1.5);
+    font.setWordSpacing(2.5);
+    font.setKerning(false);
     font.setVariableAxis(QFont::Tag("wght"), 537.0f);
     font.setFeature(QFont::Tag("liga"), 0);
     const QVariantMap values{
@@ -273,6 +451,12 @@ void PortableStorageTests::iniRoundTripPreservesTypes() {
     QVERIFY2(storage.save(values).succeeded(), qPrintable(storage.save(values).error));
     const auto loaded = storage.load();
     QVERIFY2(loaded.succeeded(), qPrintable(loaded.error));
+    const auto restored = loaded.values.value("application").toMap().value("font").value<QFont>();
+    QCOMPARE(restored.resolveMask(), font.resolveMask());
+    QCOMPARE(restored.capitalization(), font.capitalization());
+    QCOMPARE(restored.hintingPreference(), font.hintingPreference());
+    QCOMPARE(restored.styleStrategy(), font.styleStrategy());
+    QCOMPARE(restored.featureValue(QFont::Tag("liga")), font.featureValue(QFont::Tag("liga")));
     QCOMPARE(loaded.values, values);
     QCOMPARE(loaded.values.value("application")
                  .toMap()
@@ -325,8 +509,21 @@ void PortableStorageTests::settingsSurviveNewProcessAndMove() {
     QCOMPARE(changed.value("inactiveFontPixels").toInt(), 23);
     QVERIFY(changed.value("inactiveFontItalic").toBool());
     QCOMPARE(changed.value("inactiveFontColor").toString(), QStringLiteral("#618293"));
+    QCOMPARE(changed.value("theme").toInt(), static_cast<int>(ApplicationThemeMode::Dark));
+    QCOMPARE(changed.value("lightBackground").toString(), "#efefcd");
+    QCOMPARE(changed.value("darkBackground").toString(), "#283142");
+    QCOMPARE(changed.value("darkEditor").toString(), "#abcdec");
+    QCOMPARE(changed.value("lightEditor").toString(), "#412357");
+    QCOMPARE(changed.value("darkMessage").toString(), "#48484a");
+    QVERIFY(changed.value("status") != defaults.value("status"));
+    QVERIFY(changed.value("scroll") != defaults.value("scroll"));
+    const auto changes = changed.value("changes").toObject();
+    QVERIFY(changes.value("application").toObject().contains("documents.smartCopy"));
+    QVERIFY(!changes.value("windows").toArray().isEmpty());
     const auto fresh = run(source.path(), QStringLiteral("read"));
     QCOMPARE(fresh, changed);
+    QCOMPARE(run(source.path(), "resave"), changed);
+    QCOMPARE(run(source.path(), "read"), changed);
     QVERIFY(QDir().mkpath(PortableStorage(destination.path()).dataDirectory()));
     QVERIFY(QFile::copy(PortableStorage(source.path()).settingsFilePath(),
                         PortableStorage(destination.path()).settingsFilePath()));
@@ -334,6 +531,23 @@ void PortableStorageTests::settingsSurviveNewProcessAndMove() {
     QVERIFY(source.remove());
     const auto moved = run(destination.path(), QStringLiteral("read"));
     QCOMPARE(moved, changed);
+    const auto reset = run(destination.path(), "reset");
+    QCOMPARE(reset.value("status"), defaults.value("status"));
+    QCOMPARE(reset.value("scroll"), defaults.value("scroll"));
+    QCOMPARE(reset.value("theme"), defaults.value("theme"));
+    QCOMPARE(reset.value("wordWrap"), defaults.value("wordWrap"));
+    QVERIFY(!reset.value("changes")
+                 .toObject()
+                 .value("application")
+                 .toObject()
+                 .contains("documents.smartCopy"));
+    QCOMPARE(run(destination.path(), "read"), reset);
+    QTemporaryDir registry;
+    const auto all = run(registry.path(), "registry");
+    QVERIFY(!all.isEmpty());
+    QCOMPARE(all.value("theme").toInt(), static_cast<int>(ApplicationThemeMode::Light));
+    QCOMPARE(run(registry.path(), "resave"), all);
+    QCOMPARE(run(registry.path(), "read"), all);
     QCOMPARE(QDir(working.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot),
              QStringList{});
 }
@@ -413,6 +627,8 @@ void PortableStorageTests::legacyMessagesAreCopiedAndRetained() {
     const auto original = contents(storage.legacyMessagesFilePath());
     PortableSettings settings(storage, *qApp);
     QVERIFY(settings.load().succeeded());
+    // Старый файл содержал только светлую палитру независимо от текущей темы ОС.
+    setApplicationThemeMode(*qApp, ApplicationThemeMode::Light);
     QCOMPARE(messageAppearance(*qApp, MessageKind::SaveError).card.background, QColor("#abcdef"));
     QVERIFY(storage.load().succeeded());
     QVERIFY(QFileInfo::exists(storage.settingsFilePath()));
@@ -440,6 +656,131 @@ void PortableStorageTests::corruptSettingsAreNotOverwritten() {
     broken.close();
     QVERIFY(!storage.load().succeeded());
     QCOMPARE(contents(storage.settingsFilePath()), bytes);
+}
+
+void PortableStorageTests::previousFormatIsBackedUp() {
+    QTemporaryDir root;
+    const PortableStorage storage(root.path());
+    QVERIFY(storage.prepare().succeeded());
+    {
+        QSettings old(storage.settingsFilePath(), QSettings::IniFormat);
+        old.setValue("formatVersion", 1);
+        old.setValue("Settings/application", QVariantMap{{"textColor", QColor("#334455")}});
+        old.setValue("Settings/window", QVariantMap{{"zoomPercent", 145}});
+        old.sync();
+        QCOMPARE(old.status(), QSettings::NoError);
+    }
+    const auto original = contents(storage.settingsFilePath());
+    PortableSettings settings(storage, *qApp);
+    QVERIFY(settings.load().succeeded());
+    MainWindow window;
+    settings.restoreWindow(window);
+    QCOMPARE(window.settingsValues().value("zoomPercent").toInt(), 145);
+    QCOMPARE(interfaceTextColor(*qApp, ApplicationTheme::Light), QColor("#334455"));
+    const auto backup = storage.settingsFilePath() + ".v1.bak";
+    QFile existing(backup);
+    QVERIFY(existing.open(QIODevice::WriteOnly));
+    QCOMPARE(existing.write("other"), 5);
+    existing.close();
+    QVERIFY(!settings.saveWindow(window).succeeded());
+    QCOMPARE(contents(backup), QByteArray("other"));
+    QCOMPARE(contents(storage.settingsFilePath()), original);
+    QVERIFY(existing.remove());
+    QVERIFY(settings.saveWindow(window).succeeded());
+    QCOMPARE(contents(backup), original);
+    // Восстановление исходного файла после прерванного обновления формата.
+    QVERIFY(QFile::remove(storage.settingsFilePath()));
+    QVERIFY(QFile::copy(backup, storage.settingsFilePath()));
+    QVERIFY(settings.saveWindow(window).succeeded());
+    QCOMPARE(contents(backup), original);
+    QVERIFY(storage.load().succeeded());
+    QVERIFY(contents(storage.settingsFilePath()) != original);
+}
+
+void PortableStorageTests::invalidGroupsAreNotOverwritten() {
+    const auto invalid = QList<QVariantMap>{
+        {{"theme", 9}},
+        {{"textRasterization", -1}},
+        {{"font", "Consolas"}},
+        {{"statusBarLayout",
+          QVariantMap{{"format", QVariantMap{{"order", QStringList{"zoomLabel", "zoomLabel"}}}}}}},
+        {{"properties", QVariantMap{{"notexEditorShadowWidth", -1}}}},
+        {{"properties",
+          QVariantMap{{"notexAnimation_tabInsertion", QVariantMap{{"durationMs", 7000}}}}}},
+        {{"properties", QVariantMap{{"notexSettingsAppearance",
+                                     QVariantMap{{QStringLiteral("Общие.categoryGap"), -1}}}}}},
+        {{"darkColors", QVariantMap{{"editor", QVariantMap{{"current", false}}}}}}};
+    MainWindow window;
+    for (const auto& shared : invalid) {
+        QTemporaryDir root;
+        const PortableStorage storage(root.path());
+        QVERIFY(storage.save({{"application", shared}}).succeeded());
+        const auto bytes = contents(storage.settingsFilePath());
+        PortableSettings settings(storage, *qApp);
+        QVERIFY2(!settings.load().succeeded(), qPrintable(shared.firstKey()));
+        QVERIFY(!settings.saveWindow(window).succeeded());
+        QCOMPARE(contents(storage.settingsFilePath()), bytes);
+    }
+    QTemporaryDir root;
+    const PortableStorage storage(root.path());
+    QVERIFY(storage.save({{"window", QVariantMap{{"zoomPercent", 999}}}}).succeeded());
+    PortableSettings settings(storage, *qApp);
+    QVERIFY(!settings.load().succeeded());
+    auto bytes = contents(storage.settingsFilePath());
+    bytes[bytes.indexOf("values=") + 9] ^= 1;
+    QFile file(storage.settingsFilePath());
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(bytes), bytes.size());
+    file.close();
+    QVERIFY(!storage.load().succeeded());
+    QVERIFY(!storage.save({}).succeeded());
+    QCOMPARE(contents(storage.settingsFilePath()), bytes);
+}
+
+void PortableStorageTests::lastAcceptedWindowWinsWithoutSessionData() {
+    for (const bool reverse : {true, false}) {
+        QTemporaryDir root;
+        const PortableStorage storage(root.path());
+        PortableSettings settings(storage, *qApp);
+        QVERIFY(settings.load().succeeded());
+        MainWindow a, b;
+        for (auto* window : {&a, &b}) {
+            settings.restoreWindow(*window);
+            window->setSettingsSaveHandler(
+                [&, window] { return settings.saveWindow(*window).succeeded(); });
+            window->addUntitledDocument()->editor()->setPlainText("session-document");
+            window->findChild<QLineEdit*>("findTextEdit")->setText("session-query");
+            window->findChild<QLineEdit*>("replaceTextEdit")->setText("session-replace");
+        }
+        a.findChild<QAction*>("wordWrapAction")->setChecked(true);
+        QVERIFY(!b.findChild<QAction*>("wordWrapAction")->isChecked());
+        auto& first = reverse ? b : a;
+        auto& last = reverse ? a : b;
+        QVERIFY(first.close());
+        const auto bytes = contents(storage.settingsFilePath());
+        QVERIFY(!bytes.isEmpty());
+        last.setCloseRequestHandler([] { return false; });
+        QVERIFY(!last.close());
+        QCOMPARE(contents(storage.settingsFilePath()), bytes);
+        last.setCloseRequestHandler([] { return true; });
+        QVERIFY(last.close());
+        const auto read = storage.load();
+        QVERIFY(read.succeeded());
+        QByteArray payload;
+        QDataStream out(&payload, QIODevice::WriteOnly);
+        out << read.values;
+        QByteArray marker;
+        QDataStream needle(&marker, QIODevice::WriteOnly);
+        needle << QStringLiteral("session-");
+        QVERIFY(!payload.contains(marker.mid(4)));
+        PortableSettings next(storage, *qApp);
+        QVERIFY(next.load().succeeded());
+        MainWindow restored;
+        next.restoreWindow(restored);
+        QCOMPARE(restored.documentCount(), 0);
+        QCOMPARE(restored.findChild<QAction*>("wordWrapAction")->isChecked(), reverse);
+        QVERIFY(restored.findChild<QLineEdit*>("findTextEdit")->text().isEmpty());
+    }
 }
 
 void PortableStorageTests::invalidSettingsAreRejected_data() {
@@ -563,19 +904,21 @@ void PortableStorageTests::partialDocumentSettingsUseDefaults() {
     QTemporaryDir root;
     QVERIFY(root.isValid());
     const PortableStorage storage(root.path());
-    QVERIFY(
-        storage
-            .save({{QStringLiteral("application"),
-                    QVariantMap{{QStringLiteral("properties"),
-                                 QVariantMap{{QString::fromLatin1(kDocumentSettingsProperty),
-                                              QVariantMap{{QStringLiteral("smartCopy"), true}}}}}}},
-                   {QStringLiteral("window"), QVariantMap{}}})
-            .succeeded());
+    QVERIFY(storage
+                .save({{QStringLiteral("application"),
+                        QVariantMap{{QStringLiteral("properties"),
+                                     QVariantMap{{QString::fromLatin1(kDocumentSettingsProperty),
+                                                  QVariantMap{{QStringLiteral("smartCopy"), true},
+                                                              {"futureField", 123}}},
+                                                 {"futureProperty", QColor("#123456")}}}}},
+                       {QStringLiteral("window"), QVariantMap{{"futureGroup", 42}}}})
+                .succeeded());
     const auto originalProperty = qApp->property(kDocumentSettingsProperty);
     const auto restore =
         qScopeGuard([&] { qApp->setProperty(kDocumentSettingsProperty, originalProperty); });
     PortableSettings settings(storage, *qApp);
     QVERIFY(settings.load().succeeded());
+    QVERIFY(!qApp->property("futureProperty").isValid());
     const auto documents = documentSettings(*qApp);
     QVERIFY(documents.smartCopy);
     QCOMPARE(documents.tabSpaces, 0);
@@ -726,7 +1069,7 @@ void PortableStorageTests::nativeFileDialogsCancelWithoutQtRegistryWrites() {
 #endif
 }
 
-void PortableStorageTests::packagedApplicationUsesSessionSettingsAfterRestart() {
+void PortableStorageTests::packagedApplicationRestoresSettingsAfterRestart() {
 #ifdef Q_OS_WIN
     QTemporaryDir fixture(QDir(notex::test::testArtifactDirectory()).filePath("package-XXXXXX"));
     QVERIFY(fixture.isValid());
@@ -752,8 +1095,9 @@ void PortableStorageTests::packagedApplicationUsesSessionSettingsAfterRestart() 
     environment.remove(QStringLiteral("QTDIR"));
     environment.insert(QStringLiteral("PATH"),
                        qEnvironmentVariable("SystemRoot") + QStringLiteral("/System32"));
-    int defaultClientWidth = 0;
-    const auto launch = [&](const QString& root, const bool blocked) {
+    enum class Launch { Change, Restore, Fresh, ReadOnly, Blocked };
+    const auto launch = [&](const QString& root, Launch mode) {
+        const bool blocked = mode == Launch::Blocked;
         QProcess process;
         process.setProcessEnvironment(environment);
         process.setWorkingDirectory(working);
@@ -775,18 +1119,11 @@ void PortableStorageTests::packagedApplicationUsesSessionSettingsAfterRestart() 
                        << process.readAllStandardError();
             return false;
         }
-        if (!blocked) {
-            RECT client{};
-            if (!GetClientRect(handle, &client) || IsZoomed(handle)) {
-                return false;
-            }
-            const int width = client.right - client.left;
-            // Прежний INI задаёт 873 px и скрытую панель; его образец окна не применяется.
-            if (width == 873 || (defaultClientWidth != 0 && width != defaultClientWidth)) {
-                return false;
-            }
-            defaultClientWidth = width;
-        }
+        const auto onTop = [&] {
+            return (GetWindowLongPtrW(handle, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        };
+        if (!blocked && onTop() != (mode == Launch::Restore || mode == Launch::ReadOnly))
+            return false;
         if (blocked) {
             // Windows может оставить дочерний процесс теста за активным приложением.
             // Поднимаем только собственную карточку теста для снимка готового экрана.
@@ -819,26 +1156,57 @@ void PortableStorageTests::packagedApplicationUsesSessionSettingsAfterRestart() 
                                                    : QStringLiteral("package-moved.png"))))
             return false;
         if (!blocked) {
-            // Изменённое состояние реального окна не должно переходить в следующий процесс.
-            ShowWindow(handle, SW_MAXIMIZE);
-            QTest::qWait(100);
+            const auto background =
+                screenshot.pixelColor(screenshot.width() / 2, screenshot.height() / 2);
+            if ((background == QColor("#283142")) != (mode != Launch::Fresh)) {
+                qWarning() << "Unexpected editor background" << background;
+                return false;
+            }
+        }
+        if (mode == Launch::Change) {
+            PostMessageW(handle, WM_KEYDOWN, VK_F12, 1);
+            PostMessageW(handle, WM_KEYUP, VK_F12, 1);
+            QTest::qWait(350);
+            handle = processWindow(static_cast<DWORD>(process.processId()), "external.txt");
+            if (!handle || !onTop()) {
+                qWarning() << "F12 did not enable always on top";
+                return false;
+            }
+            QProcess second;
+            second.setWorkingDirectory(working);
+            second.setProcessEnvironment(environment);
+            second.start(process.program(), process.arguments());
+            if (!second.waitForFinished(10000) || second.exitCode() != 0 ||
+                contents(PortableStorage(root).settingsFilePath()) != seededSettings || !onTop())
+                return false;
         }
         PostMessageW(handle, WM_CLOSE, 0, 0);
+        if (mode == Launch::ReadOnly) {
+            HWND error = nullptr;
+            for (int i = 0; i < 300 && !error; ++i) {
+                QTest::qWait(10);
+                error = processWindow(static_cast<DWORD>(process.processId()),
+                                      QStringLiteral("Служебные данные"));
+            }
+            if (!error)
+                return false;
+            PostMessageW(error, WM_CLOSE, 0, 0);
+        }
         if (!process.waitForFinished(10000))
             return false;
         return cardVisible && process.exitStatus() == QProcess::NormalExit &&
                process.exitCode() == (blocked ? 1 : 0);
     };
-    QVERIFY(launch(original, false));
-    QCOMPARE(contents(PortableStorage(original).settingsFilePath()), seededSettings);
+    QVERIFY(launch(original, Launch::Change));
+    QVERIFY(contents(PortableStorage(original).settingsFilePath()) != seededSettings);
+    QVERIFY(launch(original, Launch::Restore));
     const auto saved = PortableStorage(original).load();
     QVERIFY(saved.succeeded());
     QVERIFY(
         saved.values.value("window").toMap().value("editor").toMap().value("wordWrap").toBool());
     QVERIFY(QDir(fixture.path()).rename(QStringLiteral("original"), QStringLiteral("moved")));
     QVERIFY(!QFileInfo::exists(original));
-    QVERIFY(launch(moved, false));
-    QCOMPARE(contents(PortableStorage(moved).settingsFilePath()), seededSettings);
+    QVERIFY(launch(moved, Launch::Restore));
     const auto reloaded = PortableStorage(moved).load();
     QVERIFY(reloaded.succeeded());
     QCOMPARE(reloaded.values.value("application"), saved.values.value("application"));
@@ -846,8 +1214,12 @@ void PortableStorageTests::packagedApplicationUsesSessionSettingsAfterRestart() 
              saved.values.value("window").toMap().value("editor"));
     const auto fresh = fixture.filePath(QStringLiteral("fresh"));
     QVERIFY(copyPackage(QFileInfo(executable).absolutePath(), fresh));
-    QVERIFY(launch(fresh, false));
-    QVERIFY(!QFileInfo::exists(PortableStorage(fresh).settingsFilePath()));
+    QVERIFY(launch(fresh, Launch::Fresh));
+    const auto clean = PortableStorage(fresh).load();
+    QVERIFY(clean.succeeded());
+    QCOMPARE(clean.values.value("application").toMap().value("theme").toInt(), 0);
+    QVERIFY(
+        !clean.values.value("window").toMap().value("editor").toMap().value("wordWrap").toBool());
     const auto settingsPath = PortableStorage(moved).settingsFilePath();
     const auto oldAttributes = GetFileAttributesW(reinterpret_cast<LPCWSTR>(settingsPath.utf16()));
     QVERIFY(SetFileAttributesW(reinterpret_cast<LPCWSTR>(settingsPath.utf16()),
@@ -855,7 +1227,9 @@ void PortableStorageTests::packagedApplicationUsesSessionSettingsAfterRestart() 
     const auto restoreFileAttributes = qScopeGuard([&] {
         SetFileAttributesW(reinterpret_cast<LPCWSTR>(settingsPath.utf16()), oldAttributes);
     });
-    QVERIFY(launch(moved, false));
+    const auto beforeReadOnly = contents(settingsPath);
+    QVERIFY(launch(moved, Launch::ReadOnly));
+    QCOMPARE(contents(settingsPath), beforeReadOnly);
     const auto beforeDenied = contents(PortableStorage(moved).settingsFilePath());
     const QString account =
         qEnvironmentVariable("USERDOMAIN") + '\\' + qEnvironmentVariable("USERNAME");
@@ -870,7 +1244,7 @@ void PortableStorageTests::packagedApplicationUsesSessionSettingsAfterRestart() 
                       {QDir::toNativeSeparators(moved), QStringLiteral("/remove:d"), account});
         restore.waitForFinished(10000);
     });
-    QVERIFY(launch(moved, true));
+    QVERIFY(launch(moved, Launch::Blocked));
     QCOMPARE(contents(PortableStorage(moved).settingsFilePath()), beforeDenied);
     QCOMPARE(contents(document.fileName()), initialDocument);
     QCOMPARE(QDir(working).entryList(QDir::AllEntries | QDir::NoDotAndDotDot),

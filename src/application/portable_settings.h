@@ -9,7 +9,7 @@ class MainWindow;
 
 namespace notex::application {
 
-// Адаптер UI к INI для будущего сохранения настроек; запуск приложения его пока не использует.
+// Адаптер UI к INI. Снимок запуска одинаков для всех вновь создаваемых окон.
 // Живые значения принадлежат QApplication/окну, снимок не создаёт второй модели настроек.
 class PortableSettings final {
   public:
@@ -23,6 +23,7 @@ class PortableSettings final {
     const PortableStorage& storage_;
     QApplication& application_;
     QVariantMap windowValues_;
+    bool loaded_ = false;
 };
 
 } // namespace notex::application

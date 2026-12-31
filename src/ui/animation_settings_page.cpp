@@ -131,7 +131,7 @@ AnimationSettingsPage::AnimationSettingsPage(QWidget* parent) : QWidget(parent) 
                                  tr("Пока анимации выключены, плавная прокрутка тоже отключена."),
                                  [] { return !animationsEnabled(*qApp); });
     auto* notice = new QLabel(tr("Изменения применяются к следующим переходам во всех окнах. "
-                                 "Настройки действуют только в текущем запуске NoteX. "
+                                 "Настройки сохраняются при закрытии окна. "
                                  "0 мс — мгновенный переход."),
                               this);
     notice->setWordWrap(true);

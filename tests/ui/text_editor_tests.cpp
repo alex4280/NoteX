@@ -698,6 +698,13 @@ void TextEditorTests::editorScrollBarHandleUsesSeparateHoverColor() {
     QEnterEvent enter(enterPosition, enterPosition, bar->mapToGlobal(enterPosition.toPoint()));
     QApplication::sendEvent(bar, &enter);
     QTRY_COMPARE(bar->grab().toImage().pixelColor(handleSample), hoverColor);
+    // Из-за округления RGB первый цвет может совпасть за кадр до конца перехода.
+    // Проверяем немедленную смену настройки при полностью наведённом ползунке.
+    auto* hover = bar->findChild<QVariantAnimation*>(QStringLiteral("scrollBarHoverAnimation"),
+                                                     Qt::FindDirectChildrenOnly);
+    QVERIFY(hover);
+    QTRY_VERIFY(hover->state() == QAbstractAnimation::Stopped &&
+                hover->currentValue().toReal() == 1.0);
     const QImage hovered = bar->grab().toImage();
     QCOMPARE(hovered.pixelColor(0, slider.center().y()), trackColor);
     bool arrowPainted = false;

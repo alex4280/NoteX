@@ -51,10 +51,10 @@ NotificationAppearancePage::NotificationAppearancePage(QAction* fontAction, QWid
     addSurface(layout);
     auto* explanation = new QLabel(
         toolTips ? tr("Оформление, шрифт и цвет текста общие для всех всплывающих подсказок. "
-                      "Настройки действуют только в текущем запуске NoteX.")
+                      "Настройки сохраняются при закрытии окна.")
                  : tr("Оформление общее для всех уведомлений. Шрифт и цвет текста "
-                      "относятся к текущему окну. Настройки действуют только в текущем запуске "
-                      "NoteX."),
+                      "относятся к текущему окну. При запуске используется выбор последнего "
+                      "закрытого окна."),
         this);
     explanation->setWordWrap(true);
     setSettingsTextRole(explanation, QStringLiteral("Пояснения"));

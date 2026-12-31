@@ -7,7 +7,7 @@ class QByteArray;
 
 namespace notex::ui {
 
-// Настройки тени по краю текстового поля, общие для окон текущего запуска.
+// Настройки тени по краю текстового поля, общие для окон.
 struct EditorShadowSettings final {
     bool enabled = true;
     int width = 6;

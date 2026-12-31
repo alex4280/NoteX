@@ -8,7 +8,7 @@ class QString;
 
 namespace notex::ui {
 
-// Цвета поверхностей и выделений, общие для всех окон текущего запуска NoteX.
+// Цвета поверхностей и выделений, общие для всех окон NoteX.
 enum class AppearanceColorRole {
     CommandBarBackground,
     CommandBarHighlight,

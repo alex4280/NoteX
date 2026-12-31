@@ -96,7 +96,7 @@ class MainWindow final : public QMainWindow {
     // Настройки этого окна для общего отчёта; состояние и содержимое документов не включаются.
     [[nodiscard]] QVariantMap settingsValues(ApplicationTheme theme = applicationTheme()) const;
     [[nodiscard]] QVariantMap darkColorChanges() const;
-    // Настройки и геометрия для портативного хранения, без содержимого документов.
+    // Обе темы без геометрии и состояния документов.
     [[nodiscard]] QVariantMap persistentSettingsValues() const;
     void restoreSettings(const QVariantMap& values);
     void showSettingsPage();

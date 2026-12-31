@@ -295,8 +295,7 @@ void UpdateService::offer(const QByteArray& response) {
         return;
     }
     if (!message(tr("Установлена версия %1. Доступна %2.\n\n%3\n\nПосле загрузки NoteX закроет все "
-                    "окна и предложит сохранить правки. Вкладки, временные настройки и история "
-                    "отмены не восстановятся.")
+                    "окна и предложит сохранить правки. Вкладки и история отмены не восстановятся.")
                      .arg(version, release_.version, release_.notes),
                  true)) {
         finish();

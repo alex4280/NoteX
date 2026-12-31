@@ -8,7 +8,7 @@ class QByteArray;
 
 namespace notex::ui {
 
-// Оформление общей панели поиска и замены для всех окон текущего запуска.
+// Оформление общей панели поиска и замены для всех окон.
 struct FindPanelAppearance final {
     QColor background{QStringLiteral("#f3f3f4")};
     QColor border{QStringLiteral("#b8b8b8")};

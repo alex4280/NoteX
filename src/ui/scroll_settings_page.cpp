@@ -108,7 +108,7 @@ QWidget* createScrollSettingsPage(QWidget* parent, std::function<void()> openAni
         new QLabel(text("Выберите область. Для каждого направления отдельно "
                         "настраиваются плавность, максимальная длительность и "
                         "расстояние за шаг колеса. Тачпад и перетаскивание ползунка "
-                        "сохраняют прямой отклик. Настройки общие для окон текущего запуска."),
+                        "сохраняют прямой отклик. Настройки общие для окон."),
                    page);
     description->setWordWrap(true);
     setSettingsTextRole(description, QStringLiteral("Пояснения"));

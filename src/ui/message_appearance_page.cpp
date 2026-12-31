@@ -127,8 +127,8 @@ MessageAppearancePage::MessageAppearancePage(QWidget* parent) : QWidget(parent) 
         100, text(" %"), [](const auto& value) { return value.backdrop.blurTintIntensity; },
         [](auto& value, const int number) { value.backdrop.blurTintIntensity = number; });
     status_ =
-        new QLabel(text("Изменения применяются сразу и действуют только в текущем запуске "
-                        "NoteX. После закрытия программы восстанавливаются исходные значения."),
+        new QLabel(text("Изменения применяются сразу во всех окнах NoteX. Настройки сохраняются "
+                        "автоматически при закрытии окна."),
                    this);
     status_->setObjectName(QStringLiteral("messageAppearanceStatus"));
     status_->setWordWrap(true);

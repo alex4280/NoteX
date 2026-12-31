@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(NoteX VERSION 0.1.2 LANGUAGES CXX)
+project(NoteX VERSION 0.1.3 LANGUAGES CXX)
 
 option(NOTEX_REQUIRE_MSVC_X64 "Require Windows MSVC x64 for the Windows presets" OFF)
 if(NOTEX_REQUIRE_MSVC_X64 AND

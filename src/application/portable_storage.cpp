@@ -102,6 +102,10 @@ QString PortableStorage::applicationDirectory() const { return applicationDirect
 QString PortableStorage::dataDirectory() const {
     return QDir(applicationDirectory_).filePath(QStringLiteral("data"));
 }
+QString PortableStorage::updatesFilePath() const {
+    return QDir(dataDirectory()).filePath(QStringLiteral("updates.ini"));
+}
+
 QString PortableStorage::settingsFilePath() const {
     return QDir(dataDirectory()).filePath(QStringLiteral("settings.ini"));
 }

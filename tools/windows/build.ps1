@@ -7,6 +7,7 @@ param(
     [ValidateRange(1, 64)]
     [int]$Parallel = 4,
     [switch]$Test,
+    [switch]$Package,
     [switch]$ConfigureOnly,
     [switch]$Fresh,
     [switch]$CleanFirst,
@@ -141,6 +142,10 @@ try {
         if ($Test) {
             & ctest --preset $preset --output-on-failure
             if ($LASTEXITCODE -ne 0) { throw 'Проверки NoteX завершились ошибкой.' }
+        }
+        if ($Package) {
+            & cmake --build --preset $preset --target notex_package
+            if ($LASTEXITCODE -ne 0) { throw 'Ошибка упаковки NoteX.' }
         }
     }
 }

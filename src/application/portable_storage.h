@@ -18,6 +18,7 @@ class PortableStorage final {
     explicit PortableStorage(QString applicationDirectory = {});
     [[nodiscard]] QString applicationDirectory() const;
     [[nodiscard]] QString dataDirectory() const;
+    [[nodiscard]] QString updatesFilePath() const;
     [[nodiscard]] QString settingsFilePath() const;
     [[nodiscard]] QString legacyMessagesFilePath() const;
     [[nodiscard]] QString instanceLockPath() const;

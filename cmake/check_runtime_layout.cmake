@@ -45,7 +45,7 @@ if(NOTEX_WINDOWS_RUNTIME)
         "Qt6Network${suffix}.dll" "Qt6Svg${suffix}.dll" "platforms/qwindows${suffix}.dll")
     if(NOTEX_CONFIGURATION STREQUAL "Release")
         list(APPEND required_files imageformats/qico.dll imageformats/qsvg.dll
-            iconengines/qsvgicon.dll)
+            iconengines/qsvgicon.dll tls/qschannelbackend.dll)
     endif()
     if(NOTEX_REQUIRE_MSVC)
         list(APPEND required_files "msvcp140${suffix}.dll" "vcruntime140${suffix}.dll"

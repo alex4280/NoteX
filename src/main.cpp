@@ -1,6 +1,9 @@
 #include "application/application_coordinator.h"
 #include "application/portable_storage.h"
 #include "application/single_instance_channel.h"
+#ifdef Q_OS_WIN
+#include "application/windows/update_service.h"
+#endif
 #include "ui/application_palette.h"
 #include "ui/custom_color_palette.h"
 #include "ui/in_app_message_dialog.h"
@@ -18,6 +21,7 @@ int main(int argc, char* argv[]) {
     notex::ui::configureApplicationTextRasterization();
     QApplication application(argc, argv);
     QApplication::setApplicationName(QStringLiteral("NoteX"));
+    QApplication::setApplicationVersion(QStringLiteral(NOTEX_VERSION));
     QApplication::setApplicationDisplayName(QStringLiteral("NoteX"));
     const auto prepareInterface = [&application] {
         application.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
@@ -74,6 +78,11 @@ int main(int argc, char* argv[]) {
     }
 
     notex::application::ApplicationCoordinator coordinator;
+#ifdef Q_OS_WIN
+    notex::application::UpdateService updates(coordinator, storage);
+    if (!updates.start())
+        return 1;
+#endif
     QObject::connect(&instanceChannel, &notex::application::SingleInstanceChannel::launchReceived,
                      &coordinator,
                      &notex::application::ApplicationCoordinator::handleExternalLaunch);

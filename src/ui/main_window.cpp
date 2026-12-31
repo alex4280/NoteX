@@ -1545,6 +1545,11 @@ QString MainWindow::chooseFileToSave(const QString& suggestedPath) {
     return result.path;
 }
 
+void MainWindow::addHelpAction(QAction* action) {
+    helpActions_.append(action);
+    addAction(action);
+}
+
 InAppMessageDialog& MainWindow::messageDialog() {
     if (!messageDialog_) {
         messageDialog_ = new InAppMessageDialog(this);
@@ -2602,6 +2607,10 @@ void MainWindow::createCommandBar() {
                                    findChild<QAction*>(name, Qt::FindDirectChildrenOnly)) {
                         commandMenu.addAction(command);
                     }
+                }
+                if (!helpActions_.isEmpty()) {
+                    commandMenu.addSeparator();
+                    commandMenu.addActions(helpActions_);
                 }
             });
 

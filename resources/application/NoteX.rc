@@ -1,3 +1,26 @@
 #include <windows.h>
 
 IDI_NOTEX_ICON ICON "NoteX.ico"
+
+1 VERSIONINFO
+FILEVERSION NOTEX_VERSION_MAJOR,NOTEX_VERSION_MINOR,NOTEX_VERSION_PATCH,0
+PRODUCTVERSION NOTEX_VERSION_MAJOR,NOTEX_VERSION_MINOR,NOTEX_VERSION_PATCH,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "041904B0"
+        BEGIN
+            VALUE "FileDescription", "NoteX"
+            VALUE "FileVersion", NOTEX_VERSION
+            VALUE "OriginalFilename", "NoteX.exe"
+            VALUE "ProductName", "NoteX"
+            VALUE "ProductVersion", NOTEX_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x419, 1200
+    END
+END

@@ -273,6 +273,9 @@ qt_add_executable(NoteX WIN32
     src/main.cpp
 )
 target_link_libraries(NoteX PRIVATE notex_application)
+target_compile_definitions(NoteX PRIVATE NOTEX_VERSION="${PROJECT_VERSION}")
+set_source_files_properties(src/application/windows/update_service.cpp PROPERTIES
+    COMPILE_DEFINITIONS "NOTEX_VERSION=\"${PROJECT_VERSION}\"")
 notex_enable_warnings(NoteX)
 
 if(WIN32)
@@ -289,7 +292,14 @@ qt_add_resources(NoteX "notex_application_icon"
 )
 
 if(WIN32)
+    target_compile_definitions(NoteX PRIVATE
+        NOTEX_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+        NOTEX_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+        NOTEX_VERSION_PATCH=${PROJECT_VERSION_PATCH})
     target_sources(NoteX PRIVATE resources/application/NoteX.rc)
+    target_sources(notex_application PRIVATE src/application/windows/update_service.cpp)
+    qt_add_resources(NoteX "updater" PREFIX "/" BASE "resources/application"
+        FILES resources/application/update-key.xml resources/application/install.ps1)
     set_property(SOURCE resources/application/NoteX.rc APPEND PROPERTY OBJECT_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/${NOTEX_QT_APPLICATION_ICON}")
 endif()
@@ -327,6 +337,7 @@ function(notex_add_runtime deployment_target)
     list(GET ARGN 0 first_target)
     # В Qt 6.8.3 windeployqt --json игнорирует --exclude-plugins и --skip-plugin-types.
     set(release_plugins
+        "$<TARGET_FILE:Qt6::QSchannelBackendPlugin>"
         "$<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>"
         "$<TARGET_FILE:Qt6::QICOPlugin>"
         "$<TARGET_FILE:Qt6::QSvgPlugin>"
@@ -360,12 +371,10 @@ endfunction()
 notex_add_runtime(notex_runtime NoteX)
 if(TARGET notex_runtime)
     # Архивируем только файлы поставки, даже если NoteX уже создала data.
+    find_program(NOTEX_PWSH pwsh HINTS "${CMAKE_CURRENT_SOURCE_DIR}/.tools/powershell-7.4" REQUIRED)
     add_custom_target(notex_package
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/packages"
-        COMMAND ${CMAKE_COMMAND} -E tar cf
-                "${CMAKE_CURRENT_BINARY_DIR}/packages/NoteX-$<CONFIG>.zip" --format=zip
-                "--files-from=${CMAKE_CURRENT_BINARY_DIR}/runtime/$<CONFIG>/notex_runtime.files.txt"
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:NoteX>"
+        COMMAND "${NOTEX_PWSH}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/windows/package.ps1"
+            -Build "${CMAKE_CURRENT_BINARY_DIR}" -Configuration "$<CONFIG>" -Version "${PROJECT_VERSION}"
         VERBATIM)
     add_dependencies(notex_package notex_runtime)
 endif()
@@ -435,6 +444,12 @@ if(BUILD_TESTING)
     endfunction()
 
     notex_add_ui_test(notex_ui_tests tests/ui/main_window_tests.cpp notex_ui_test_support)
+    if(WIN32)
+        notex_add_ui_test(notex_update_tests tests/application/update_tests.cpp)
+        add_test(NAME notex_install_tests COMMAND "${NOTEX_PWSH}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/application/install_tests.ps1"
+            -TestRoot "${CMAKE_CURRENT_BINARY_DIR}/test-artifacts/$<CONFIG>")
+    endif()
     notex_add_ui_test(notex_document_tab_bar_tests tests/ui/document_tab_bar_tests.cpp
         notex_ui_test_support)
     notex_add_ui_test(notex_text_editor_tests tests/ui/text_editor_tests.cpp notex_ui_test_support)

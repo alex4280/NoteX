@@ -120,6 +120,9 @@ class MainWindow final : public QMainWindow {
     [[nodiscard]] QString fileRenameValidationError(const QString& name) const;
     void setFileRenameValidationError(const QString& error);
 
+    InAppMessageDialog& messageDialog();
+    void addHelpAction(QAction* action);
+
   signals:
     void windowSettingsChanged();
     void newRequested();
@@ -153,7 +156,7 @@ class MainWindow final : public QMainWindow {
     void resizeEvent(QResizeEvent* event) override;
 
   private:
-    InAppMessageDialog& messageDialog();
+    QList<QAction*> helpActions_;
     void showMessage(MessageKind kind, const QString& title, const QString& text);
     void requestNewDocument();
     void printDocuments(bool all);

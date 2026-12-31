@@ -142,9 +142,11 @@ UpdateService::UpdateService(ApplicationCoordinator& coordinator, const Portable
                 connect(about, &QAction::triggered, window, [window] {
                     (void)window->messageDialog().exec(
                         tr("О программе"),
-                        tr("NoteX %1\nРедактор текста для Windows x64\nQt %2 (LGPLv3) · "
+                        tr("NoteX %1\nДата сборки — %2\nРедактор текста для Windows x64\nQt %3 "
+                           "(LGPLv3) · "
                            "NoteX-LICENSES.txt")
-                            .arg(version, QString::fromLatin1(qVersion())),
+                            .arg(version, QStringLiteral(NOTEX_BUILD_DATE),
+                                 QString::fromLatin1(qVersion())),
                         {{tr("Закрыть"), 0}}, 0, 0);
                 });
                 window->addHelpAction(about);

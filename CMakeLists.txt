@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(NoteX VERSION 0.1.0 LANGUAGES CXX)
+project(NoteX VERSION 0.1.1 LANGUAGES CXX)
 
 option(NOTEX_REQUIRE_MSVC_X64 "Require Windows MSVC x64 for the Windows presets" OFF)
 if(NOTEX_REQUIRE_MSVC_X64 AND
@@ -274,8 +274,9 @@ qt_add_executable(NoteX WIN32
 )
 target_link_libraries(NoteX PRIVATE notex_application)
 target_compile_definitions(NoteX PRIVATE NOTEX_VERSION="${PROJECT_VERSION}")
+string(TIMESTAMP NOTEX_BUILD_DATE "%d.%m.%Y")
 set_source_files_properties(src/application/windows/update_service.cpp PROPERTIES
-    COMPILE_DEFINITIONS "NOTEX_VERSION=\"${PROJECT_VERSION}\"")
+    COMPILE_DEFINITIONS "NOTEX_VERSION=\"${PROJECT_VERSION}\";NOTEX_BUILD_DATE=\"${NOTEX_BUILD_DATE}\"")
 notex_enable_warnings(NoteX)
 
 if(WIN32)

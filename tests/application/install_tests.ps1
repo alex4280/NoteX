@@ -68,6 +68,18 @@ try {
     if ($encoded.Length -gt 31000) { throw 'Windows command line too long' }
     & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -EncodedCommand $encoded
     if ($LASTEXITCODE) { throw 'Windows PowerShell failed' }
+    # Unlike a direct call from pwsh, QProcess inherits the PowerShell 7 module path unchanged.
+    $start = [Diagnostics.ProcessStartInfo]::new(
+        "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe",
+        "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded")
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.WorkingDirectory = $fixture
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $details = $process.StandardError.ReadToEnd()
+    $process.WaitForExit()
+    if ($process.ExitCode) { throw "Verification from pwsh failed: $details" }
     [IO.File]::WriteAllBytes("$work/update.sig",[byte[]]::new(256))
     Expect-Failure { Check-Archive } 'signature'
     Sign-Package

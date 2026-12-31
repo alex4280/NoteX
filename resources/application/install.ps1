@@ -1,4 +1,10 @@
 # Embedded in NoteX. Windows PowerShell 5.1, no profile, standard user.
+if ($MyInvocation.InvocationName -ne '.') {
+    # A launcher such as pwsh 7 may supply modules incompatible with Windows PowerShell.
+    # Restrict resolution to inbox Windows modules for this process only.
+    $previousModules = $env:PSModulePath
+    $env:PSModulePath = "$PSHOME\Modules"
+}
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -102,6 +108,9 @@ function Launch {
     $start = [Diagnostics.ProcessStartInfo]::new("$root\NoteX.exe")
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $root
+    if (Test-Path variable:previousModules) {
+        $start.EnvironmentVariables['PSModulePath'] = $previousModules
+    }
     [Diagnostics.Process]::Start($start)
 }
 function Apply-Update {

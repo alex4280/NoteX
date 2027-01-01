@@ -1,10 +1,17 @@
 #requires -Version 7.0
-param([string]$Build, [string]$Configuration, [string]$Version)
+param([string]$Build, [string]$Configuration, [string]$Version, [string]$Lab)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $base = "$root/build/font-qt/qtbase-everywhere-src-6.8.3"
 $output = "$Build/packages"
 $runtime = "$Build/$Configuration"
+$editor = "$runtime/NoteX.exe"
+$launcher = "$Build/launcher/$Configuration/NoteX.exe"
+if ($Lab) {
+    $output = "$Lab/packages"
+    $editor = "$Lab/editor/NoteX.exe"
+    $launcher = "$Lab/launcher/NoteX.exe"
+}
 $files = Get-Content -LiteralPath "$Build/runtime/$Configuration/notex_runtime.files.txt"
 if ($Configuration -ne 'Release') { throw 'Для распространения нужна Release.' }
 & {
@@ -14,7 +21,7 @@ if ($Configuration -ne 'Release') { throw 'Для распространения
         throw 'Состав поставки отличается от списка установщика.'
     }
 }
-if ((Get-Item "$runtime/NoteX.exe").VersionInfo.ProductVersion -ne $Version) { throw 'Неверная версия EXE.' }
+if ((Get-Item $editor).VersionInfo.ProductVersion -ne $Version) { throw 'Неверная версия EXE.' }
 [IO.Directory]::CreateDirectory($output) | Out-Null
 $notice = "$output/NoteX-LICENSES.txt"
 $lines = @(
@@ -50,18 +57,31 @@ $lines = @(
     }
 )
 [IO.File]::WriteAllText($notice,($lines -join [Environment]::NewLine))
+# Совместимый ZIP. После загрузчика — байты редактора, длина и сигнатура формата.
+$bundle = "$output/NoteX.bundle"
+if ((Get-Item $launcher).VersionInfo.ProductVersion -ne $Version) { throw 'Неверная версия загрузчика.' }
+$stream = [IO.File]::Create($bundle)
+try {
+    foreach ($part in $launcher,$editor) {
+        $src = [IO.File]::OpenRead($part)
+        try { $src.CopyTo($stream) } finally { $src.Dispose() }
+    }
+    $stream.Write([BitConverter]::GetBytes([long](Get-Item $editor).Length))
+    $stream.Write([Text.Encoding]::ASCII.GetBytes('NOTEX002'))
+} finally { $stream.Dispose() }
 $hashes = [ordered]@{}
 $archive = "$output/NoteX-$Version-windows-x64.zip"
 $temporary = "$output/$([guid]::NewGuid()).zip"
 $zip = [IO.Compression.ZipFile]::Open($temporary,[IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($name in $files + 'NoteX-LICENSES.txt') {
-        $path = if ($name -eq 'NoteX-LICENSES.txt') { $notice } else { "$runtime/$name" }
+        $path = if ($name -eq 'NoteX-LICENSES.txt') { $notice } elseif ($name -eq 'NoteX.exe') { $bundle } else { "$runtime/$name" }
         $hashes[$name] = (Get-FileHash -LiteralPath $path).Hash
         [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$path,$name) | Out-Null
     }
     $inventory = "$output/NoteX.files.json"
-    [IO.File]::WriteAllText($inventory,(@{version=$Version;files=$hashes} | ConvertTo-Json))
+    [IO.File]::WriteAllText($inventory,(@{version=$Version;files=$hashes;format=2
+        editor=(Get-FileHash $editor).Hash;launcher=(Get-FileHash $launcher).Hash} | ConvertTo-Json))
     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$inventory,'NoteX.files.json') | Out-Null
 } finally { $zip.Dispose() }
 [IO.File]::Move($temporary,$archive,$true)

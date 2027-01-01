@@ -4,6 +4,9 @@
 #include "application/single_instance_channel.h"
 #ifdef Q_OS_WIN
 #include "application/windows/update_service.h"
+#include <QDir>
+#include <QProcess>
+#include <windows.h>
 #endif
 #include "ui/application_palette.h"
 #include "ui/custom_color_palette.h"
@@ -37,7 +40,38 @@ int main(int argc, char* argv[]) {
         notex::ui::restoreCustomColors({});
     };
 
-    const notex::application::PortableStorage storage;
+    QString portableRoot;
+    std::function<bool()> confirm;
+#ifdef Q_OS_WIN
+    QDir slot(QCoreApplication::applicationDirPath());
+    if (slot.dirName() == QCoreApplication::applicationVersion() && slot.cdUp() &&
+        slot.dirName() == ".notex" && slot.cdUp()) {
+        portableRoot = slot.canonicalPath();
+        auto inherited = [](const char* key) {
+            auto handle = reinterpret_cast<HANDLE>(qEnvironmentVariable(key).toULongLong());
+            qunsetenv(key);
+            if (handle)
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            return handle;
+        };
+        auto lease = inherited("NOTEX_LEASE");
+        if (!lease || GetFileType(lease) != FILE_TYPE_DISK) {
+            return QProcess::startDetached(slot.filePath("NoteX.exe"),
+                                           application.arguments().mid(1))
+                       ? 0
+                       : 1;
+        }
+        auto ready = inherited("NOTEX_READY"), accepted = inherited("NOTEX_ACCEPTED");
+        if (ready && accepted)
+            confirm = [ready, accepted] {
+                bool ok = SetEvent(ready) && WaitForSingleObject(accepted, 10000) == WAIT_OBJECT_0;
+                CloseHandle(ready);
+                CloseHandle(accepted);
+                return ok;
+            };
+    }
+#endif
+    const notex::application::PortableStorage storage(portableRoot);
     storage.configureQtSettings();
     const auto showStorageError = [](const QString& error) {
         // Обычный непрозрачный диалог обеспечивает видимую ошибку до создания главного окна.
@@ -50,6 +84,8 @@ int main(int argc, char* argv[]) {
     };
     const auto ready = storage.prepare(false);
     if (!ready.succeeded()) {
+        if (confirm)
+            return 1;
         prepareInterface();
         return showStorageError(ready.error);
     }
@@ -81,6 +117,8 @@ int main(int argc, char* argv[]) {
     notex::application::PortableSettings settings(storage, application);
     const auto loaded = settings.load();
     if (!loaded.succeeded()) {
+        if (confirm)
+            return 1;
         showStorageError(loaded.error +
                          QObject::tr("\n\nВ этом запуске изменения настроек не будут сохранены."));
     }
@@ -117,7 +155,7 @@ int main(int argc, char* argv[]) {
     QObject::connect(&instanceChannel, &notex::application::SingleInstanceChannel::launchReceived,
                      &coordinator,
                      &notex::application::ApplicationCoordinator::handleExternalLaunch);
-    coordinator.createWindow(launchArguments);
+    coordinator.createWindow(launchArguments, std::move(confirm));
 
     return application.exec();
 }

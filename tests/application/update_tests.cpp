@@ -1,17 +1,24 @@
 #include "application/application_coordinator.h"
 #include "application/portable_storage.h"
 #include "application/windows/update_service.h"
+#include "ui/application_palette.h"
 #include "ui/document_view.h"
 #include "ui/in_app_message_dialog.h"
 #include "ui/main_window.h"
+#include "ui/settings_page.h"
 #include "ui/text_editor.h"
+#include "ui/transient_notification.h"
 #include <QAbstractButton>
 #include <QAction>
+#include <QCheckBox>
+#include <QDir>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QListWidget>
 #include <QNetworkReply>
-#include <QProgressDialog>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -82,35 +89,144 @@ class TestNetwork final : public QNetworkAccessManager {
 class UpdateTests final : public QObject {
     Q_OBJECT
   private slots:
-    void manualCancel() {
+    void initTestCase() { QApplication::setApplicationVersion("0.1.4"); }
+    void manualInstall() {
         using namespace notex::application;
-        QTemporaryDir directory(QStringLiteral(NOTEX_TEST_ARTIFACT_ROOT "/cancel-XXXXXX"));
+        QTemporaryDir directory(QStringLiteral(NOTEX_TEST_ARTIFACT_ROOT "/manual-XXXXXX"));
         QVERIFY(directory.isValid());
         PortableStorage storage(directory.path());
         QVERIFY(storage.prepare(false).succeeded());
         QSettings(storage.updatesFilePath(), QSettings::IniFormat).setValue("automatic", false);
+        const auto active = directory.filePath(".notex/" + QApplication::applicationVersion());
+        QVERIFY(QDir().mkpath(active));
+        QFile inventory(active + "/NoteX.files.json");
+        QVERIFY(inventory.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        inventory.close();
         ApplicationCoordinator coordinator;
         UpdateService service(coordinator, storage,
-                              [](QObject* parent) { return new TestNetwork(parent); });
+                              [](QObject* scope) { return new TestNetwork(scope); });
         auto* window = coordinator.createWindow();
+        auto* editor = window->activeDocument()->editor();
+        editor->insertPlainText(QStringLiteral("тест"));
+        window->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        editor->setFocus();
+        QTRY_COMPARE(QApplication::focusWidget(), editor);
+        for (auto* a : window->actions())
+            if (a->shortcut() == QKeySequence(Qt::Key_F6)) {
+                a->trigger();
+                a->trigger();
+            }
+        QTRY_VERIFY(window->findChild<QWidget*>("updateNotification"));
+        auto* toast = window->findChild<QWidget*>("updateNotification");
+        QCOMPARE(toast->cursor().shape(), Qt::PointingHandCursor);
+        QVERIFY(!QApplication::activeModalWidget());
+        QCOMPARE(QApplication::focusWidget(), editor);
+        const auto archive = directory.filePath(".notex/staging/package.zip");
+        QVERIFY(!QFile::exists(archive));
+        QTest::keyClick(editor, Qt::Key_F6, Qt::AltModifier);
+        QTRY_VERIFY(QFile::exists(archive));
+        QCOMPARE(editor->toPlainText(), QStringLiteral("тест"));
+        QVERIFY(editor->document()->isUndoAvailable());
         QTimer timer;
         connect(&timer, &QTimer::timeout, window, [window] {
-            if (auto* button = window->findChild<QAbstractButton*>("inAppMessageButton1");
-                button && button->isVisible())
-                button->click();
+            if (window->messageDialog().isActive())
+                QTest::keyClick(&window->messageDialog(), Qt::Key_Escape);
         });
-        timer.start(80);
-        for (auto* action : window->actions())
-            if (action->shortcut() == QKeySequence(Qt::Key_F6))
-                action->trigger();
-        const auto folder = directory.filePath(".notex-update");
-        QTRY_VERIFY(QFile::exists(folder + "/package.zip"));
+        timer.start(50);
+        QVERIFY(!window->close());
         timer.stop();
-        auto* progress = window->findChild<QProgressDialog*>();
-        QVERIFY(progress);
-        QTest::keyClick(progress, Qt::Key_Escape);
-        QTRY_VERIFY(!QFile::exists(folder));
+        QCOMPARE(editor->toPlainText(), QStringLiteral("тест"));
         QVERIFY(window->isVisible());
+        editor->undo();
+    }
+    void notification() {
+        notex::ui::MainWindow window;
+        window.addUntitledDocument();
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        int clicks = 0;
+        window.showUpdateNotification(QStringLiteral("Нажмите для обновления"), [&] { ++clicks; });
+        auto* toast = window.findChild<QWidget*>("updateNotification");
+        QVERIFY(toast);
+        auto* timer = toast->findChild<QTimer*>("transientNotificationTimer");
+        QCOMPARE(timer->interval(), 7000);
+        QEnterEvent enter({1, 1}, {1, 1}, {1, 1});
+        QApplication::sendEvent(toast, &enter);
+        QVERIFY(!timer->isActive());
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(toast, &leave);
+        QVERIFY(timer->isActive());
+        QTest::mouseClick(toast, Qt::LeftButton);
+        window.activateUpdateNotification();
+        QCOMPARE(clicks, 1);
+        QElapsedTimer clock;
+        clock.start();
+        window.showUpdateNotification(QStringLiteral("Установлена последняя версия NoteX."));
+        QTRY_VERIFY_WITH_TIMEOUT(!toast->isVisible(), 9500);
+        QVERIFY(clock.elapsed() >= 7000);
+    }
+    void geometry() {
+        using namespace notex::ui;
+        MainWindow window;
+        window.addUntitledDocument();
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto scale = window.devicePixelRatioF();
+        if (qEnvironmentVariableIsSet("NOTEX_EXPECTED_DPR"))
+            QCOMPARE(scale, qEnvironmentVariable("NOTEX_EXPECTED_DPR").toDouble());
+        QDir artifacts(QStringLiteral(NOTEX_TEST_ARTIFACT_ROOT "/updates/") +
+                       QString::number(scale));
+        QVERIFY(artifacts.mkpath("."));
+        for (auto mode : {ApplicationThemeMode::Light, ApplicationThemeMode::Dark}) {
+            setApplicationThemeMode(*qApp, mode);
+            for (int width : {580, 1050}) {
+                const auto stem = QString::number(int(mode)) + "-" + QString::number(width);
+                window.resize(width, 640);
+                window.showSettingsPage();
+                QTest::qWait(350);
+                auto* categories = window.findChild<QListWidget*>("settingsCategoryList");
+                auto* enabled = window.findChild<QCheckBox*>("settingsAutoCheck");
+                QVERIFY(enabled);
+                enabled->setChecked(width > 600);
+                QVERIFY(categories);
+                QCOMPARE(categories->item(0)->text(), QStringLiteral("Общие"));
+                categories->setCurrentRow(0);
+                QVERIFY(window.grab().save(artifacts.filePath(stem + "-settings.png")));
+                window.showUpdateNotification(QStringLiteral(
+                    "Обновление 0.1.5 установлено. Новая версия откроется при следующем запуске."));
+                QTest::qWait(350);
+                auto* toast = window.findChild<QWidget*>("updateNotification");
+                QVERIFY(toast && toast->isVisible());
+                QCOMPARE(toast->x() - window.mapToGlobal(QPoint(0, 0)).x(), 12);
+                QVERIFY(toast->width() <= window.width() - 24);
+                auto* label = toast->findChild<QLabel*>();
+                QVERIFY(label);
+                QVERIFY(qAbs(label->geometry().left() -
+                             (toast->width() - label->geometry().right() - 1)) <= 1);
+                const auto shot = toast->grab().toImage();
+                if (width == 580) {
+                    // Исходный дефект давал 12 и 8 пикселей сверху и снизу при DPR 1.
+                    QImage text(label->size() * scale, QImage::Format_ARGB32_Premultiplied);
+                    text.setDevicePixelRatio(scale);
+                    text.fill(Qt::transparent);
+                    label->render(&text, QPoint(), QRegion(), QWidget::DrawChildren);
+                    QRect ink;
+
+                    for (int y = 0; y < text.height(); ++y)
+                        for (int x = 0; x < text.width(); ++x)
+                            if (qAlpha(text.pixel(x, y)) > 0)
+                                ink |= QRect(x, y, 1, 1);
+                    QVERIFY(!ink.isEmpty());
+                    const int below = text.height() - ink.bottom() - 1;
+                    qInfo() << "DPR" << scale << "text gaps" << ink.top() << below;
+                    QVERIFY(qAbs(ink.top() - below) <= 1);
+                }
+                QVERIFY(shot.save(artifacts.filePath(stem + "-toast.png")));
+                window.dismissUpdateNotification();
+            }
+        }
+        setApplicationThemeMode(*qApp, ApplicationThemeMode::System);
     }
     void numeric() {
         Release release;
@@ -156,39 +272,35 @@ class UpdateTests final : public QObject {
     void windowsAndPreferences() {
         using namespace notex::application;
         QTemporaryDir directory(QStringLiteral(NOTEX_TEST_ARTIFACT_ROOT "/prefs-XXXXXX"));
-        QVERIFY(directory.isValid());
         PortableStorage storage(directory.path());
         QVERIFY(storage.prepare(false).succeeded());
+        QSettings prefs(storage.updatesFilePath(), QSettings::IniFormat);
+        prefs.setValue("automatic", false);
+        prefs.sync();
         ApplicationCoordinator coordinator;
-        UpdateService service(coordinator, storage);
-        auto* unsaved = coordinator.createWindow();
-        auto* other = coordinator.createWindow();
-        QCOMPARE(coordinator.windowCount(), 2);
-        auto* editor = unsaved->activeDocument()->editor();
-        editor->insertPlainText(QStringLiteral("тест"));
-        for (auto* action : other->actions()) {
-            if (action->text() == QStringLiteral("Проверять обновления при запуске")) {
-                QVERIFY(action->isChecked());
-                action->trigger();
-                QVERIFY(!action->isChecked());
-                QVERIFY(unsaved->actions().contains(action));
-            }
+        UpdateService service(coordinator, storage,
+                              [](QObject* scope) { return new TestNetwork(scope); });
+        auto* one = coordinator.createWindow();
+        auto* two = coordinator.createWindow();
+        one->showSettingsPage();
+        two->showSettingsPage();
+        auto* install = one->findChild<QCheckBox*>("settingsAutoInstall");
+        auto* check = one->findChild<QCheckBox*>("settingsAutoCheck");
+        auto* other = two->findChild<QCheckBox*>("settingsAutoInstall");
+        QVERIFY(install && check && other);
+        QVERIFY(!check->isChecked() && !install->isEnabled() && install->isChecked());
+        for (bool automatic : {false, true}) {
+            check->setChecked(true);
+            QTRY_VERIFY(install->isEnabled());
+            install->setChecked(automatic);
+            QTRY_COMPARE(other->isChecked(), automatic);
+            check->setChecked(false);
+            QTRY_VERIFY(!other->isEnabled());
+            QCOMPARE(other->isChecked(), automatic);
+            prefs.sync();
+            QCOMPARE(prefs.value("install").toBool(), automatic);
+            QVERIFY(!prefs.value("automatic").toBool());
         }
-        QVERIFY(!QSettings(storage.updatesFilePath(), QSettings::IniFormat)
-                     .value("automatic", true)
-                     .toBool());
-        QTimer timer;
-        connect(&timer, &QTimer::timeout, unsaved, [unsaved] {
-            if (unsaved->messageDialog().isActive())
-                QTest::keyClick(&unsaved->messageDialog(), Qt::Key_Escape);
-        });
-        timer.start(100);
-        QVERIFY(!closeEditors());
-        timer.stop();
-        QVERIFY(unsaved->isVisible());
-        QCOMPARE(editor->toPlainText(), QStringLiteral("тест"));
-        editor->undo();
-        QVERIFY(closeEditors());
     }
     void offline() {
         for (auto error :

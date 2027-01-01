@@ -82,6 +82,14 @@
 #include <psapi.h>
 #undef small
 #endif
+namespace {
+#ifdef Q_OS_WIN
+constexpr int kAppearanceRow = 1;
+#else
+constexpr int kAppearanceRow = 0;
+#endif
+} // namespace
+
 using namespace notex::ui;
 static SettingsPage* settingsSectionHost(SettingsSection* section) {
     for (auto* parent = section->parentWidget(); parent; parent = parent->parentWidget())
@@ -396,13 +404,13 @@ void SettingsPageTests::navigationSurvivesPageRecreation() {
     QVERIFY(scroll->maximum() > 30);
     scroll->setValue(30);
     auto* categories = page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
-    categories->setCurrentRow(2);
+    categories->setCurrentRow(kAppearanceRow + 2);
     window.returnToEditor();
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     window.showSettingsPage();
     page = window.settingsPage();
     categories = page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
-    QCOMPARE(categories->currentRow(), 2);
+    QCOMPARE(categories->currentRow(), kAppearanceRow + 2);
     QVERIFY(!page->findChild<QWidget*>(QStringLiteral("animationSettingsPage")));
     categories->setCurrentRow(categories->count() - 1);
     section = page->findChild<SettingsSection*>(QStringLiteral("settingsAnimationsButtonSection"));
@@ -1300,7 +1308,7 @@ void SettingsPageTests::searchAndInventory() {
     auto* categories = page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
     auto* search = window.findChild<QLineEdit*>(QStringLiteral("settingsSearchEdit"));
     auto* results = page->findChild<QListWidget*>(QStringLiteral("settingsSearchResults"));
-    QCOMPARE(categories->count(), 6);
+    QCOMPARE(categories->count(), kAppearanceRow + 6);
     const auto resultTitles = [&] {
         QStringList titles;
         for (int i = 0; i < results->count(); ++i)
@@ -1329,11 +1337,11 @@ void SettingsPageTests::searchAndInventory() {
             QVERIFY(results->item(row)->text().contains(entry.first));
         search->clear();
     }
-    categories->setCurrentRow(3);
+    categories->setCurrentRow(kAppearanceRow + 3);
     search->setText(QStringLiteral("Тень текстового поля"));
     QVERIFY(results->count() > 0);
     search->clear();
-    QCOMPARE(categories->currentRow(), 3);
+    QCOMPARE(categories->currentRow(), kAppearanceRow + 3);
     search->setText(QStringLiteral("Тень текстового поля"));
     emit results->itemActivated(results->item(0));
     QCoreApplication::processEvents();
@@ -1376,11 +1384,11 @@ void SettingsPageTests::searchNavigationAndScrollTargets() {
     QVERIFY(results->count() > 0);
     QTRY_VERIFY(clear->isVisible());
     QVERIFY(results->item(0)->text().startsWith(QStringLiteral("Нумерация строк\n")));
-    categories->setCurrentRow(4);
+    categories->setCurrentRow(kAppearanceRow + 4);
     QVERIFY(search->text().isEmpty());
     QVERIFY(!results->isVisible());
     QTRY_VERIFY(!clear->isVisible());
-    QCOMPARE(categories->currentRow(), 4);
+    QCOMPARE(categories->currentRow(), kAppearanceRow + 4);
 
     const auto query = QStringLiteral("шаг горизонтальная прокрутка текст документа");
     search->setText(query);
@@ -1400,7 +1408,7 @@ void SettingsPageTests::searchNavigationAndScrollTargets() {
     QTRY_VERIFY(clear->isVisible());
     QCOMPARE(results->currentRow(), 0);
     search->clear();
-    QCOMPARE(categories->currentRow(), 4);
+    QCOMPARE(categories->currentRow(), kAppearanceRow + 4);
     QVERIFY(!page->currentSection());
 }
 
@@ -1646,9 +1654,9 @@ void SettingsPageTests::compactCategoriesAndFormatting() {
     window.showSettingsPage();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     auto* categories = window.findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
-    categories->setCurrentRow(2);
+    categories->setCurrentRow(kAppearanceRow + 2);
     auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("settingsCategoryPages"));
-    auto* scroll = qobject_cast<QScrollArea*>(pages->widget(2));
+    auto* scroll = qobject_cast<QScrollArea*>(pages->widget(kAppearanceRow + 2));
     QVERIFY(scroll);
     const auto cards = scroll->findChildren<SettingsCard*>();
     QCOMPARE(cards.size(), 4);
@@ -1740,7 +1748,7 @@ void SettingsPageTests::compactCategoriesAndFormatting() {
         headingPixels.adjusted(qCeil(16 * scale), verticalTrim, -qCeil(70 * scale), -verticalTrim);
     QVERIFY(save(QStringLiteral("formatting-reference-header.png")));
     QCOMPARE(window.grab().toImage().copy(textArea), frame.copy(textArea));
-    categories->setCurrentRow(2);
+    categories->setCurrentRow(kAppearanceRow + 2);
     const int expandedHeight = card->height();
     QTest::mouseClick(heading, Qt::LeftButton);
     QTRY_VERIFY(!endings.constFirst()->isVisible());
@@ -1835,7 +1843,7 @@ void SettingsPageTests::compactCategoriesAndFormatting() {
     resetSettingsAppearance(*qApp);
     window.resize(950, 700);
     QTRY_COMPARE(categories->width(), wideWidth);
-    QCOMPARE(categories->currentRow(), 2);
+    QCOMPARE(categories->currentRow(), kAppearanceRow + 2);
 }
 
 void SettingsPageTests::radioIndicatorUsesSelectedEffectSettings() {
@@ -1864,7 +1872,8 @@ void SettingsPageTests::radioIndicatorUsesSelectedEffectSettings() {
     window.show();
     window.showSettingsPage();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-    window.findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))->setCurrentRow(2);
+    window.findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))
+        ->setCurrentRow(kAppearanceRow + 2);
     const auto* selected =
         window.findChild<QRadioButton*>(QStringLiteral("newDocumentLineEnding0RadioButton"));
     const auto* unselected =
@@ -3739,7 +3748,7 @@ void SettingsPageTests::settingsCardsApplyIndependentGaps() {
                      developerScroll->verticalScrollBar()->maximum());
         QVERIFY(window.grab().save(
             artifacts.filePath(QStringLiteral("settings-report-column-%1.png").arg(width))));
-        categories->setCurrentRow(2);
+        categories->setCurrentRow(kAppearanceRow + 2);
         auto* formatting = page->findChild<QWidget*>(QStringLiteral("settingsFormattingPage"));
         QVERIFY(formatting);
         auto* formattingCard = formatting->findChild<SettingsCard*>();
@@ -5435,7 +5444,7 @@ void SettingsPageTests::groupsAndFocusedControlsHaveNoFrames() {
     }
     auto* categories = page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
     for (int row : {2, 3}) {
-        categories->setCurrentRow(row);
+        categories->setCurrentRow(kAppearanceRow + row);
         verifyGroups();
     }
     page->editColor(QStringLiteral("Цвет"), Qt::black, [](const QColor&) {});
@@ -5489,7 +5498,7 @@ void SettingsPageTests::reportIsEmbedded() {
     auto* report = page->findChild<QTextEdit*>(QStringLiteral("settingsChangesText"));
     QVERIFY(report && report->isReadOnly());
     QCOMPARE(page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))->currentRow(),
-             5);
+             kAppearanceRow + 5);
     QVERIFY(report->isVisible());
     QVERIFY(!page->findChild<QPushButton*>(QStringLiteral("settingsChangesButton")));
     auto* instruction =
@@ -5868,12 +5877,12 @@ void SettingsPageTests::titleHeaderAndColors() {
     QCOMPARE(pixel(window, page, QPoint(3, 3)), pageColor);
     page->showChanges();
     auto* categories = page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
-    QCOMPARE(categories->currentRow(), 5);
+    QCOMPARE(categories->currentRow(), kAppearanceRow + 5);
     QVERIFY(page->findChild<QTextEdit*>(QStringLiteral("settingsChangesText"))->isVisible());
     search->setText(QStringLiteral("перенос"));
     QTest::keyClick(search, Qt::Key_Escape);
     QVERIFY(search->text().isEmpty());
-    QCOMPARE(categories->currentRow(), 5);
+    QCOMPARE(categories->currentRow(), kAppearanceRow + 5);
     window.findChild<QAction*>(QStringLiteral("interfaceFontAction"))->trigger();
     auto* fontEditor = page->findChild<LogicalPixelFontEditor*>();
     QVERIFY(fontEditor);
@@ -6018,7 +6027,8 @@ void SettingsPageTests::switchesApplyImmediatelyAndRemainAccessible() {
     window.showSettingsPage();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     auto* page = window.settingsPage();
-    page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))->setCurrentRow(1);
+    page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))
+        ->setCurrentRow(kAppearanceRow + 1);
     auto* wrap = dynamic_cast<SettingsSwitch*>(
         page->findChild<QCheckBox*>(QStringLiteral("settingsWordWrapCheckBox")));
     QVERIFY(wrap);
@@ -7236,12 +7246,12 @@ void SettingsPageTests::textSelectionsAndSearchClearHover() {
     setSettingsAppearanceValue(*qApp, QStringLiteral("Поиск.hover"), QColor("#ff00ff"));
     for (const auto& color : {QColor("#e4e4e4"), QColor("#badcfe")}) {
         setSettingsAppearanceValue(*qApp, QStringLiteral("Поиск.clearHover"), color);
-        // После смены оформления сначала ждём, пока кнопка окажется под
-        // указателем в новой раскладке. Перемещаем только системный курсор.
-        QTest::mouseMove(&window, QPoint(300, 300));
+        // Проверяем получателя в тестируемом окне. Глобальный widgetAt возвращает
+        // nullptr, когда поверх экрана есть чужое окно или часть окна вне экрана.
+        QTest::mouseMove(window.windowHandle(), QPoint(300, 300));
         QTRY_VERIFY(!clear->underMouse());
-        QTRY_COMPARE(QApplication::widgetAt(clear->mapToGlobal(clear->rect().center())), clear);
-        QTest::mouseMove(clear, clear->rect().center());
+        QTRY_COMPARE(window.childAt(clear->mapTo(&window, clear->rect().center())), clear);
+        QTest::mouseMove(window.windowHandle(), clear->mapTo(&window, clear->rect().center()));
         QTRY_VERIFY(clear->underMouse());
         QTRY_VERIFY(hasColor(clear, color));
         QVERIFY(window.grab().save(
@@ -7285,8 +7295,8 @@ void SettingsPageTests::sectionCardsHighlightStates() {
     auto* ordinaryCard = pages->widget(pages->count() - 1)->findChild<SettingsCard*>();
     QVERIFY(ordinaryCard);
     QHash<int, QString> groupNames{
-        {1, QStringLiteral("settingsEditorOptionsCard")},
-        {3, QStringLiteral("settingsWindowOptionsCard")},
+        {kAppearanceRow + 1, QStringLiteral("settingsEditorOptionsCard")},
+        {kAppearanceRow + 3, QStringLiteral("settingsWindowOptionsCard")},
     };
     const qreal dpr = window.devicePixelRatioF();
     const int stroke = qRound(dpr);
@@ -7418,8 +7428,9 @@ void SettingsPageTests::sectionCardsHighlightStates() {
         }
     };
     for (const auto& [category, collapse] :
-         {std::pair{pages->count() - 1, false}, std::pair{1, false}, std::pair{2, false},
-          std::pair{2, true}, std::pair{3, false}, std::pair{4, false}}) {
+         {std::pair{pages->count() - 1, false}, std::pair{kAppearanceRow + 1, false},
+          std::pair{kAppearanceRow + 2, false}, std::pair{kAppearanceRow + 2, true},
+          std::pair{kAppearanceRow + 3, false}, std::pair{kAppearanceRow + 4, false}}) {
         categories->setCurrentRow(category);
         auto* categoryPage = pages->widget(category);
         auto* card = categoryPage->findChild<SettingsCard*>();
@@ -7433,8 +7444,8 @@ void SettingsPageTests::sectionCardsHighlightStates() {
             QVERIFY(groupSurface);
             QTRY_COMPARE(groupSurface->width(), ordinaryCard->width());
             auto rows = groupSurface->findChildren<SettingsCard*>();
-            QCOMPARE(rows.size(), category == 4 ? 2 : 3);
-            if (category == 1) {
+            QCOMPARE(rows.size(), category == kAppearanceRow + 4 ? 2 : 3);
+            if (category == kAppearanceRow + 1) {
                 auto* title = groupSurface->parentWidget()->findChild<QLabel*>(
                     QStringLiteral("settingsCardGroupTitle"));
                 QVERIFY(title);
@@ -7451,7 +7462,7 @@ void SettingsPageTests::sectionCardsHighlightStates() {
                               groupSeparatorTops);
             groupSeparatorPixels = lineHeight;
             QVERIFY(groupSeparatorTops.size() == rows.size() - 1);
-            if (category == 3)
+            if (category == kAppearanceRow + 3)
                 QCOMPARE(
                     rows.at(1)->heading()->accessibleDescription(),
                     QStringLiteral("При открытии из проводника NoteX откроет файл в новом окне."));
@@ -7472,14 +7483,14 @@ void SettingsPageTests::sectionCardsHighlightStates() {
         setSettingsAppearanceValue(*qApp, group + QStringLiteral("hoverEnabled"), true);
         auto cardPixels = viewPixels(*card);
         QList<int> listSeparators;
-        if (category == 2 || (category == 4 && !groupSurface)) {
-            const bool listOpen = category == 2 && !collapse;
+        if (category == kAppearanceRow + 2 || (category == kAppearanceRow + 4 && !groupSurface)) {
+            const bool listOpen = category == kAppearanceRow + 2 && !collapse;
             checkCardGeometry(*card, {card}, listOpen, cardPixels, listSeparators);
             QCOMPARE(listSeparators.size(), listOpen ? 1 : 0);
         }
         const int border = stroke;
         constexpr int visibleGap = 6;
-        const int inset = border + (category == 2 ? visibleGap : 0);
+        const int inset = border + (category == kAppearanceRow + 2 ? visibleGap : 0);
         QRect expected = cardPixels.adjusted(inset, inset, -inset, -inset);
         if (!listSeparators.isEmpty())
             expected.setBottom(listSeparators.constFirst() - 1 - visibleGap);
@@ -7537,7 +7548,7 @@ void SettingsPageTests::sectionCardsHighlightStates() {
                 QCOMPARE(above, visibleGap);
                 QCOMPARE(below, visibleGap);
             }
-            if (category == 3) {
+            if (category == kAppearanceRow + 3) {
                 auto* heading = groupedRows.at(1)->heading();
                 auto* toggle = qobject_cast<QCheckBox*>(heading->focusProxy());
                 QVERIFY(toggle);
@@ -7551,16 +7562,16 @@ void SettingsPageTests::sectionCardsHighlightStates() {
         }
     }
 
-    for (const int category : {1, 4}) {
+    for (const int category : {kAppearanceRow + 1, kAppearanceRow + 4}) {
         categories->setCurrentRow(category);
         auto* currentPage = pages->currentWidget();
         auto* control = currentPage->findChild<QWidget*>(
-            category == 1 ? QStringLiteral("smartCopyCheckBox")
-                          : QStringLiteral("settingsMenuVisibilityButton"));
+            category == kAppearanceRow + 1 ? QStringLiteral("smartCopyCheckBox")
+                                           : QStringLiteral("settingsMenuVisibilityButton"));
         QVERIFY(control);
         auto* heading = control->parentWidget();
-        auto* firstCard =
-            qobject_cast<SettingsCard*>(category == 1 ? heading->parentWidget() : heading);
+        auto* firstCard = qobject_cast<SettingsCard*>(
+            category == kAppearanceRow + 1 ? heading->parentWidget() : heading);
         auto* scrollCard =
             currentPage->findChild<SettingsSection*>(QStringLiteral("settingsScrollButtonSection"));
         QVERIFY(firstCard);
@@ -8640,7 +8651,7 @@ void SettingsPageTests::customizationAnimationsCanBeInterrupted() {
     setAnimationSettings(*qApp, AnimationRole::SettingsCategory, setting);
     auto* categories = notex::test::prepareSettingsControls(window.settingsPage())
                            ->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
-    categories->setCurrentRow(1);
+    categories->setCurrentRow(kAppearanceRow + 1);
     QTest::qWait(20);
     categories->setCurrentRow(categories->count() - 1);
     QTest::qWait(120);

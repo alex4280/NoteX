@@ -139,6 +139,14 @@
 
 #include "support/ui_test_support.h"
 
+namespace {
+#ifdef Q_OS_WIN
+constexpr int kAppearanceRow = 1;
+#else
+constexpr int kAppearanceRow = 0;
+#endif
+} // namespace
+
 using namespace notex::test;
 
 // Проверяет взаимодействие команд, панелей и документов главного окна.
@@ -494,9 +502,12 @@ void MainWindowTests::themeSwitchesInterfaceIcons() {
     window.showSettingsPage();
     auto* categories = window.findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
     QVERIFY(categories);
-    const QStringList categoryIcons{QStringLiteral("appearance"), QStringLiteral("editor"),
-                                    QStringLiteral("format"),     QStringLiteral("windows"),
-                                    QStringLiteral("interface"),  QStringLiteral("developer")};
+    const QStringList categoryIcons{
+#ifdef Q_OS_WIN
+        QStringLiteral("general"),
+#endif
+        QStringLiteral("appearance"), QStringLiteral("editor"),    QStringLiteral("format"),
+        QStringLiteral("windows"),    QStringLiteral("interface"), QStringLiteral("developer")};
     QCOMPARE(categories->count(), categoryIcons.size());
 
     const auto verifyIcon = [&window](const QIcon& icon, const QString& fileName, bool dark) {
@@ -566,6 +577,8 @@ void MainWindowTests::applicationThemeFollowsWindowsAppMode() {
     first.activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(&first));
 
+    for (auto* window : {&first, &second})
+        window->findChild<QListWidget*>("settingsCategoryList")->setCurrentRow(kAppearanceRow);
     const auto name = QStringLiteral("settingsAppTheme");
     auto* firstTheme = first.findChild<QComboBox*>(name);
     auto* secondTheme = second.findChild<QComboBox*>(name);
@@ -1732,11 +1745,13 @@ void MainWindowTests::inAppMessageClearsStatusHoverAndPreservesWindowButtons() {
             // окон рабочего стола, тогда как QTest адресует события выбранному QWindow.
             QCOMPARE(window.childAt(button->mapTo(&window, button->rect().center())), button);
             QVERIFY(!dialog->mask().contains(dialog->mapFromGlobal(global)));
+            // Системный hit-test при перерисовке размытия перепроверяет положение
+            // указателя. Он должен быть над кнопкой, а не над строкой состояния.
+            QCursor::setPos(global);
             titleBar->setNativeHoveredArea(areas[index]);
             QTRY_VERIFY(button->property("notexDelayedHover").toBool());
-            QTest::qWait(40);
-            QVERIFY(window.grab().toImage().copy(pixels).convertToFormat(QImage::Format_ARGB32) !=
-                    rendered);
+            QTRY_VERIFY(window.grab().toImage().copy(pixels).convertToFormat(
+                            QImage::Format_ARGB32) != rendered);
         }
         QVERIFY(window.grab().save(
             QDir(notex::test::testArtifactDirectory())
@@ -6678,7 +6693,7 @@ void MainWindowTests::commandBarSettingAndTitleMenu() {
     auto* categories = settings->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
     auto* toggle = settings->findChild<QCheckBox*>(QStringLiteral("settingsCommandBar"));
     QVERIFY(categories && toggle);
-    categories->setCurrentRow(4);
+    categories->setCurrentRow(kAppearanceRow + 4);
     QTRY_VERIFY(toggle->isVisible());
     QVERIFY(toggle->isEnabled());
     QVERIFY(toggle->isChecked());
@@ -8224,9 +8239,13 @@ void MainWindowTests::settingsCategoriesSwitchPagesAndKeepControlsAccessible() {
     auto* categories = dialog->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"));
     auto* pages = dialog->findChild<QStackedWidget*>(QStringLiteral("settingsCategoryPages"));
     QVERIFY(categories && pages);
-    const QStringList titles{QStringLiteral("Внешний вид"),    QStringLiteral("Редактор"),
-                             QStringLiteral("Форматирование"), QStringLiteral("Вкладки и окна"),
-                             QStringLiteral("Интерфейс"),      QStringLiteral("Для разработчиков")};
+    const QStringList titles{
+#ifdef Q_OS_WIN
+        QStringLiteral("Общие"),
+#endif
+        QStringLiteral("Внешний вид"),    QStringLiteral("Редактор"),
+        QStringLiteral("Форматирование"), QStringLiteral("Вкладки и окна"),
+        QStringLiteral("Интерфейс"),      QStringLiteral("Для разработчиков")};
     const int developerIndex = categories->count() - 1;
     QCOMPARE(categories->count(), titles.size());
     QCOMPARE(pages->count(), titles.size());
@@ -8234,18 +8253,18 @@ void MainWindowTests::settingsCategoriesSwitchPagesAndKeepControlsAccessible() {
     QCOMPARE(pages->currentIndex(), 0);
 
     const std::array<std::pair<const char*, int>, 12> controls{{
-        {"settingsFontButton", 0},
+        {"settingsFontButton", kAppearanceRow + 0},
         {"settingsAnimationsButton", developerIndex},
         {"settingsMessageAppearanceButton", developerIndex},
-        {"smartCopyCheckBox", 1},
-        {"settingsWordWrapCheckBox", 1},
-        {"newDocumentEncoding0RadioButton", 2},
-        {"tabSpaces8RadioButton", 2},
-        {"allowClosingLastTabCheckBox", 3},
-        {"externalFilesInNewWindowCheckBox", 3},
-        {"settingsCloseDocumentPanelsOnSwitchCheckBox", 3},
-        {"settingsMenuVisibilityButton", 4},
-        {"settingsCommandBar", 4},
+        {"smartCopyCheckBox", kAppearanceRow + 1},
+        {"settingsWordWrapCheckBox", kAppearanceRow + 1},
+        {"newDocumentEncoding0RadioButton", kAppearanceRow + 2},
+        {"tabSpaces8RadioButton", kAppearanceRow + 2},
+        {"allowClosingLastTabCheckBox", kAppearanceRow + 3},
+        {"externalFilesInNewWindowCheckBox", kAppearanceRow + 3},
+        {"settingsCloseDocumentPanelsOnSwitchCheckBox", kAppearanceRow + 3},
+        {"settingsMenuVisibilityButton", kAppearanceRow + 4},
+        {"settingsCommandBar", kAppearanceRow + 4},
     }};
     for (const auto& [name, index] : controls) {
         auto* control = dialog->findChild<QWidget*>(QString::fromLatin1(name));
@@ -8254,12 +8273,12 @@ void MainWindowTests::settingsCategoriesSwitchPagesAndKeepControlsAccessible() {
         QVERIFY2(pages->widget(index)->isAncestorOf(control), name);
     }
     auto* theme = dialog->findChild<QComboBox*>(QStringLiteral("settingsAppTheme"));
-    QVERIFY(theme && theme->isEnabled() && pages->widget(0)->isAncestorOf(theme));
+    QVERIFY(theme && theme->isEnabled() && pages->widget(kAppearanceRow)->isAncestorOf(theme));
     QCOMPARE(theme->count(), 3);
     const std::array<std::pair<const char*, int>, 3> unavailable{{
-        {"settingsInterfaceAnimations", 0},
-        {"settingsSpellCheck", 1},
-        {"settingsInterfaceSize", 4},
+        {"settingsInterfaceAnimations", kAppearanceRow + 0},
+        {"settingsSpellCheck", kAppearanceRow + 1},
+        {"settingsInterfaceSize", kAppearanceRow + 4},
     }};
     for (const auto& [name, index] : unavailable) {
         auto* control = pages->widget(index)->findChild<QWidget*>(QString::fromLatin1(name));
@@ -8336,6 +8355,7 @@ void MainWindowTests::settingsCategoriesSwitchPagesAndKeepControlsAccessible() {
     categories->setFocus();
     QTest::keyClick(categories, Qt::Key_Home);
     QCOMPARE(pages->currentIndex(), 0);
+    categories->setCurrentRow(kAppearanceRow);
     auto* fontButton = dialog->findChild<QPushButton*>(QStringLiteral("settingsFontButton"));
     QVERIFY(fontButton && fontButton->isVisible());
     QTRY_VERIFY(fontButton->text().contains(QStringLiteral(" · ")));
@@ -8353,7 +8373,7 @@ void MainWindowTests::settingsCategoriesSwitchPagesAndKeepControlsAccessible() {
     QTRY_VERIFY(fontButton->text().endsWith(QStringLiteral(" · %1 px").arg(newSize)));
     categories->setFocus();
     QTest::keyClick(categories, Qt::Key_Down);
-    QCOMPARE(pages->currentIndex(), 1);
+    QCOMPARE(pages->currentIndex(), kAppearanceRow + 1);
     auto* wordWrap = dialog->findChild<QCheckBox*>(QStringLiteral("settingsWordWrapCheckBox"));
     QTest::mouseClick(wordWrap, Qt::LeftButton);
     QCOMPARE(editor->lineWrapMode(),
@@ -8371,7 +8391,7 @@ void MainWindowTests::settingsCategoriesSwitchPagesAndKeepControlsAccessible() {
     QCOMPARE(mirrorSettings->findChild<QCheckBox*>(QStringLiteral("allowClosingLastTabCheckBox"))
                  ->isChecked(),
              !original.allowClosingLastTab);
-    categories->setCurrentRow(2);
+    categories->setCurrentRow(kAppearanceRow + 2);
     QCOMPARE(documentSettings(*qApp).tabSpaces, 8);
     QCOMPARE(documentSettings(*qApp).allowClosingLastTab, !original.allowClosingLastTab);
 
@@ -8402,13 +8422,13 @@ void MainWindowTests::settingsCategoriesSwitchPagesAndKeepControlsAccessible() {
     setSettingsAppearanceValue(*qApp, headingFontKey, largeHeading);
     window.resize(680, 760);
     for (const int index : {0, 1, 4}) {
-        categories->setCurrentRow(index);
+        categories->setCurrentRow(kAppearanceRow + index);
         auto* scroll = qobject_cast<QScrollArea*>(pages->currentWidget());
         QVERIFY(scroll);
         if (index == 0)
             QTRY_VERIFY(fontButton->width() >= fontButton->sizeHint().width());
         for (const auto& [name, category] : unavailable) {
-            if (category != index)
+            if (category != kAppearanceRow + index)
                 continue;
             auto* control = scroll->findChild<QWidget*>(QString::fromLatin1(name));
             const auto* heading = control->parentWidget();
@@ -9872,7 +9892,8 @@ void MainWindowTests::statusBarLayoutSettings() {
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     window.showSettingsPage();
     auto* page = window.settingsPage();
-    page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))->setCurrentRow(4);
+    page->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))
+        ->setCurrentRow(kAppearanceRow + 4);
     auto* path = page->findChild<QCheckBox*>(QStringLiteral("settingsStatusPath"));
     auto* reload = page->findChild<QCheckBox*>(QStringLiteral("settingsStatusReloadOnClick"));
     QVERIFY(reload && !reload->isChecked());

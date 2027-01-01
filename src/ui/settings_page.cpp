@@ -2390,6 +2390,27 @@ SettingsPage::SettingsPage(QAction* wordWrapAction, QAction* fontAction,
         pages_->addWidget(scroll);
         return layout;
     };
+#ifdef Q_OS_WIN
+    auto* general = page(tr("Общие"), "general", "settingsGeneralPage");
+    auto* install =
+        addSettingsSwitchCard(general, tr("Автоматически скачивать и устанавливать обновления"), {},
+                              QStringLiteral("settingsAutoInstall"));
+    auto* check = addSettingsSwitchCard(general, tr("Проверять наличие обновлений"), {},
+                                        QStringLiteral("settingsAutoCheck"));
+    auto refreshUpdates = [install, check] {
+        QSignalBlocker first(install), second(check);
+        check->setChecked(!qApp->property("updates.disableChecks").toBool());
+        install->setChecked(!qApp->property("updates.disableInstall").toBool());
+        install->setEnabled(check->isChecked());
+    };
+    refreshUpdates();
+    watchSettings(install, refreshUpdates);
+    connect(install, &QCheckBox::toggled, this,
+            [](bool value) { qApp->setProperty("updates.disableInstall", !value); });
+    connect(check, &QCheckBox::toggled, this,
+            [](bool value) { qApp->setProperty("updates.disableChecks", !value); });
+    general->addStretch();
+#endif
     auto* appearance = page(tr("Внешний вид"), "appearance", "settingsGeneralAppearancePage");
     auto* editor = page(tr("Редактор"), "editor", "settingsEditorPage");
     auto* formatting = page(tr("Форматирование"), "format", "settingsFormattingPage", 1);
@@ -3286,6 +3307,8 @@ void SettingsPage::indexSettings() {
     add(tr("Сбросить всё оформление меню настроек"), path, QStringLiteral("settingsThemeResetAll"),
         {outer});
     const auto scrollOuter = QStringLiteral("settingsScrollButtonSection");
+    const int scrollCategory =
+        sectionLocations_.value(findChild<SettingsSection*>(scrollOuter)).category;
     for (const auto& profile : scrollProfiles()) {
         const auto button = QStringLiteral("scrollProfile_") + profile.id;
         // Поиск показывает одну строку на область. Поле выбирается при переходе.
@@ -3305,7 +3328,7 @@ void SettingsPage::indexSettings() {
                          profile.label,
                          tr("Интерфейс → Прокрутка"),
                          description,
-                         4,
+                         scrollCategory,
                          QStringLiteral("scrollEnabled_") + profile.id + suffix,
                          {scrollOuter, button + QStringLiteral("Section")}});
     }

@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QFont>
 #include <QWidget>
+#include <functional>
 
 class QLabel;
 class QPropertyAnimation;
@@ -24,6 +25,12 @@ class TransientNotification final : public QWidget {
     void setCornerRadius(qreal radius);
     void refreshAppearance();
     void showAnimated();
+    void setUpdateAction(std::function<void()> action);
+    void activateUpdate();
+    void fitUpdate(int width);
+    void enterEvent(QEnterEvent*) override;
+    void leaveEvent(QEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
     void dismissAnimated();
     // Скрывает уведомление сразу, когда оно перестало относиться к активному документу.
     void dismissImmediately();
@@ -41,6 +48,10 @@ class TransientNotification final : public QWidget {
     QPropertyAnimation* fadeAnimation_ = nullptr;
     QTimer* hideTimer_ = nullptr;
     NotificationAppearance appearance_;
+    std::function<void()> action_;
+    int remaining_ = 0;
+    int updateWidth_ = 0;
+    bool hovered_ = false;
     bool hideWhenFadeFinishes_ = false;
 };
 

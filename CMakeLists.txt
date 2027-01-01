@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(NoteX VERSION 0.1.3 LANGUAGES CXX)
+project(NoteX VERSION 0.1.4 LANGUAGES CXX)
 
 option(NOTEX_REQUIRE_MSVC_X64 "Require Windows MSVC x64 for the Windows presets" OFF)
 if(NOTEX_REQUIRE_MSVC_X64 AND
@@ -214,6 +214,7 @@ set(notex_themed_icons
     save-as.svg
     save.svg
     select-all.svg
+    settings-category-general.svg
     settings-category-appearance.svg
     settings-category-developer.svg
     settings-category-editor.svg
@@ -293,6 +294,19 @@ qt_add_resources(NoteX "notex_application_icon"
 )
 
 if(WIN32)
+    function(notex_launcher target number directory)
+        string(REPLACE "." ";" parts "${number}")
+        list(GET parts 0 major)
+        list(GET parts 1 minor)
+        list(GET parts 2 patch)
+        add_executable(${target} WIN32 src/application/windows/launcher.cpp resources/application/NoteX.rc)
+        set_target_properties(${target} PROPERTIES AUTOMOC OFF MSVC_RUNTIME_LIBRARY "MultiThreaded"
+            RUNTIME_OUTPUT_DIRECTORY "${directory}" OUTPUT_NAME "NoteX")
+        target_compile_definitions(${target} PRIVATE NOTEX_BOOT NOTEX_VERSION="${number}"
+            NOTEX_VERSION_MAJOR=${major} NOTEX_VERSION_MINOR=${minor} NOTEX_VERSION_PATCH=${patch})
+        notex_enable_warnings(${target})
+    endfunction()
+    notex_launcher(notex_boot "${PROJECT_VERSION}" "${CMAKE_CURRENT_BINARY_DIR}/launcher/$<CONFIG>")
     target_compile_definitions(NoteX PRIVATE
         NOTEX_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
         NOTEX_VERSION_MINOR=${PROJECT_VERSION_MINOR}
@@ -302,7 +316,7 @@ if(WIN32)
     qt_add_resources(NoteX "updater" PREFIX "/" BASE "resources/application"
         FILES resources/application/update-key.xml resources/application/install.ps1)
     set_property(SOURCE resources/application/NoteX.rc APPEND PROPERTY OBJECT_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/${NOTEX_QT_APPLICATION_ICON}")
+        "${CMAKE_CURRENT_SOURCE_DIR}/${NOTEX_QT_APPLICATION_ICON};${CMAKE_CURRENT_SOURCE_DIR}/resources/application/recover_legacy.ps1")
 endif()
 
 function(notex_collect_msvc_runtime debug output)
@@ -377,7 +391,7 @@ if(TARGET notex_runtime)
         COMMAND "${NOTEX_PWSH}" -NoProfile -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/windows/package.ps1"
             -Build "${CMAKE_CURRENT_BINARY_DIR}" -Configuration "$<CONFIG>" -Version "${PROJECT_VERSION}"
         VERBATIM)
-    add_dependencies(notex_package notex_runtime)
+    add_dependencies(notex_package notex_runtime notex_boot)
 endif()
 
 if(BUILD_TESTING)
@@ -446,6 +460,7 @@ if(BUILD_TESTING)
 
     notex_add_ui_test(notex_ui_tests tests/ui/main_window_tests.cpp notex_ui_test_support)
     if(WIN32)
+        include(tests/application/update_lab.cmake)
         notex_add_ui_test(notex_update_tests tests/application/update_tests.cpp)
         add_test(NAME notex_install_tests COMMAND "${NOTEX_PWSH}" -NoProfile -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/application/install_tests.ps1"
@@ -489,6 +504,12 @@ if(BUILD_TESTING)
             LABELS "ui;text-geometry"
             RESOURCE_LOCK notex_gui
         )
+        if(WIN32)
+            add_test(NAME notex_update_geometry_${scale_percent} COMMAND notex_update_tests geometry
+                -o "${NOTEX_TEST_REPORT_DIR}/$<CONFIG>/update_geometry_${scale_percent}.txt,txt")
+            set_tests_properties(notex_update_geometry_${scale_percent} PROPERTIES
+                ENVIRONMENT "${geometry_environment}" LABELS "ui;text-geometry" RESOURCE_LOCK notex_gui)
+        endif()
         set(scroll_geometry_test "notex_scroll_geometry_${scale_percent}")
         add_test(NAME ${scroll_geometry_test} COMMAND notex_smooth_scroll_tests
             settingsAreSearchableAndLive editorScrollReusesPixels -o -,txt

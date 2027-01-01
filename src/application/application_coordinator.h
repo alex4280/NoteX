@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
+#include <functional>
 
 class QEvent;
 class QPoint;
@@ -26,7 +27,8 @@ class ApplicationCoordinator final : public QObject {
     explicit ApplicationCoordinator(QObject* parent = nullptr);
     ~ApplicationCoordinator() override;
 
-    ui::MainWindow* createWindow(const QStringList& commandLineFiles = {});
+    ui::MainWindow* createWindow(const QStringList& commandLineFiles = {},
+                                 std::function<bool()> confirm = {});
     void handleExternalLaunch(const QStringList& commandLineFiles);
     void restoreRecentDocuments(const QStringList& paths);
 

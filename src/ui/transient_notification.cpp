@@ -11,6 +11,7 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -95,6 +96,29 @@ class NotificationTextLabel final : public QLabel {
   protected:
     void paintEvent(QPaintEvent*) override {
         prepareText();
+        if (wordWrap()) {
+            const qreal scale = devicePixelRatioF();
+            const auto pixels = QSize(qRound(width() * scale), qRound(height() * scale));
+            if (wrapped_.isNull() || wrapped_.size() != pixels ||
+                wrapped_.devicePixelRatio() != scale) {
+                wrapped_ = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+                wrapped_.setDevicePixelRatio(scale);
+                wrapped_.fill(Qt::transparent);
+                QPainter raster(&wrapped_);
+                raster.setFont(font());
+                raster.setPen(palette().color(QPalette::WindowText));
+                raster.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, text());
+                raster.end();
+                // Опора многострочной подписи — видимый блок вместе с выносными элементами.
+                const QRect ink = visibleInk(wrapped_);
+                wrappedOffset_ =
+                    QPointF(((pixels.width() - ink.width()) / 2 - ink.left()) / scale,
+                            ((pixels.height() - ink.height()) / 2 - ink.top()) / scale);
+            }
+            QPainter painter(this);
+            painter.drawImage(wrappedOffset_, wrapped_);
+            return;
+        }
         const QSizeF size = image_.deviceIndependentSize();
         const qreal dpr = image_.devicePixelRatio();
         const QPointF position(std::round((width() - size.width()) * dpr / 2) / dpr,
@@ -111,6 +135,7 @@ class NotificationTextLabel final : public QLabel {
             cachedColor_ == color && qFuzzyCompare(image_.devicePixelRatio(), dpr)) {
             return;
         }
+        wrapped_ = {};
         cachedText_ = text();
         cachedFont_ = font();
         cachedColor_ = color;
@@ -151,6 +176,8 @@ class NotificationTextLabel final : public QLabel {
         tint.fillRect(image_.rect(), color);
     }
 
+    mutable QImage wrapped_;
+    QPointF wrappedOffset_;
     mutable QImage image_;
     mutable QString cachedText_;
     mutable QFont cachedFont_;
@@ -252,8 +279,23 @@ void TransientNotification::refreshAppearance() {
 
 void TransientNotification::updateSize() {
     const int extent = shadowExtent(appearance_.panel);
-    setFixedSize(messageLabel_->sizeHint().width() + 2 * (extent + kHorizontalPadding),
-                 kPanelHeight + 2 * extent);
+    const int margins = 2 * (extent + kHorizontalPadding);
+    const int natural = messageLabel_->sizeHint().width();
+    int w = natural, h = kPanelHeight;
+    if (updateWidth_) {
+        w = std::min(natural, std::max(1, updateWidth_ - margins));
+        const QFontMetrics metrics(messageLabel_->font());
+        const bool wrap = w < natural;
+        messageLabel_->setWordWrap(wrap);
+        const int lines =
+            wrap ? metrics
+                       .boundingRect(QRect(0, 0, w, 10000), Qt::TextWordWrap | Qt::AlignCenter,
+                                     messageLabel_->text())
+                       .height()
+                 : metrics.height();
+        h = std::max(h, lines + 14);
+    }
+    setFixedSize(w + margins, h + 2 * extent);
 }
 
 bool TransientNotification::eventFilter(QObject* watched, QEvent* event) {
@@ -266,10 +308,59 @@ bool TransientNotification::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
 }
 
+void TransientNotification::fitUpdate(int width) {
+    if (updateWidth_ == width)
+        return;
+    updateWidth_ = width;
+    updateSize();
+}
+void TransientNotification::setUpdateAction(std::function<void()> action) {
+    action_ = std::move(action);
+    hovered_ = false;
+    messageLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    setAttribute(Qt::WA_TransparentForMouseEvents, !action_);
+    setCursor(action_ ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    update();
+}
+void TransientNotification::activateUpdate() {
+    if (!action_ || !isVisible() || isDismissing())
+        return;
+    auto callback = std::exchange(action_, {});
+    dismissImmediately();
+    callback();
+}
+void TransientNotification::mouseReleaseEvent(QMouseEvent* event) {
+    if (action_ && event->button() == Qt::LeftButton && rect().contains(event->pos()))
+        activateUpdate();
+    else
+        QWidget::mouseReleaseEvent(event);
+}
+void TransientNotification::enterEvent(QEnterEvent* event) {
+    QWidget::enterEvent(event);
+    if (action_ && hideTimer_->isActive()) {
+        remaining_ = std::max(1, hideTimer_->remainingTime());
+        hideTimer_->stop();
+        hovered_ = true;
+        update();
+    }
+}
+void TransientNotification::leaveEvent(QEvent* event) {
+    QWidget::leaveEvent(event);
+    if (hovered_) {
+        hovered_ = false;
+        if (action_ && !isDismissing() && isVisible())
+            hideTimer_->start(remaining_);
+        update();
+    }
+}
 void TransientNotification::showAnimated() {
     const int interval =
-        animationTiming(*qApp).value(QStringLiteral("notificationVisibleMs")).toInt();
+        updateWidth_
+            ? 7000
+            : animationTiming(*qApp).value(QStringLiteral("notificationVisibleMs")).toInt();
     setProperty("notexNotificationAutoHideInterval", interval);
+    if (updateWidth_)
+        hideTimer_->setTimerType(Qt::PreciseTimer);
     hideTimer_->start(interval);
     show();
     raise();
@@ -305,6 +396,14 @@ void TransientNotification::paintEvent(QPaintEvent* event) {
     const int extent = shadowExtent(appearance_.panel);
     paintSurface(painter, QRectF(rect()).adjusted(extent, extent, -extent, -extent),
                  appearance_.panel);
+    if (hovered_ && action_) {
+        QColor color = messageLabel_->palette().color(QPalette::WindowText);
+        color.setAlpha(23);
+        painter.setBrush(color);
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(extent, extent, -extent, -extent),
+                                appearance_.panel.radius, appearance_.panel.radius);
+    }
 }
 
 void TransientNotification::startFade(const qreal targetOpacity, const AnimationRole role,

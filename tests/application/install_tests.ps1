@@ -3,10 +3,10 @@ param([string]$TestRoot)
 $ErrorActionPreference = 'Stop'
 $fixture = [IO.Directory]::CreateDirectory("$TestRoot/обновление с пробелами $([guid]::NewGuid())").FullName
 $scriptFile = (Resolve-Path "$PSScriptRoot/../../resources/application/install.ps1").Path
-$env:NOTEX_MODE = 'verify'
-$env:NOTEX_CURRENT = '0.1.9'
-$env:NOTEX_TARGET = '0.1.10'
-$signer = [Security.Cryptography.RSA]::Create(2048)
+$env:NOTEX_MODE = 'prepare'
+$env:NOTEX_CURRENT = '0.1.4'
+$env:NOTEX_TARGET = '0.1.5'
+$signer = [Security.Cryptography.RSA]::Create(3072)
 $env:NOTEX_KEY = $signer.ToXmlString($false)
 Push-Location -LiteralPath $fixture
 try {
@@ -38,95 +38,74 @@ try {
         } finally { $zip.Dispose() }
         Sign-Package
     }
-    function Reset-Staging {
-        foreach ($i in 0..($all.Count-1)) {
-            foreach ($prefix in 'old','new','replaced','undo') {
-                [IO.File]::Delete("$work/$prefix$i")
-            }
-        }
-        [IO.File]::Delete("$work/ack")
-    }
+    $target = $env:NOTEX_TARGET
+    $current = $env:NOTEX_CURRENT
+    $old = "$base\$current"
+    $new = "$base\$target"
     [IO.Directory]::CreateDirectory($work) | Out-Null
     [IO.Directory]::CreateDirectory("$root/data") | Out-Null
-    [IO.File]::WriteAllText("$root/data/settings.ini",'keep')
-    [IO.File]::WriteAllText("$root/my notes.txt",'keep')
-    [IO.File]::WriteAllText("$work/NoteX.transaction",'NoteX/1')
-    foreach ($number in $env:NOTEX_CURRENT,$target) {
-        $folder = if ($number -eq $target) { "$root/next" } else { $root }
+    Write-Record "$work/owner" "NoteX/2:$target"
+    Write-Record "$root/data/settings.ini" 'keep'
+    Write-Record "$root/NoteX.exe" 'stub'
+    foreach ($number in $current,$target) {
+        $folder = if ($number -eq $target) { "$root/next" } else { $old }
         $map = @{}
         foreach ($name in $files) {
             $path = "$folder/$name"
             [IO.Directory]::CreateDirectory((Split-Path $path)) | Out-Null
-            [IO.File]::WriteAllText($path,"$number $name")
+            Write-Record $path ("$number $name" * 100)
+            if ($name -eq 'NoteX.exe') {
+                $editor = Hash $path
+                if ($number -eq $target) {
+                    [byte[]]$bytes = [IO.File]::ReadAllBytes($path)
+                    [IO.File]::WriteAllBytes($path,([IO.File]::ReadAllBytes("$root/NoteX.exe") + $bytes +
+                        [BitConverter]::GetBytes([long]$bytes.Length) + [Text.Encoding]::ASCII.GetBytes('NOTEX002')))
+                }
+            }
             $map[$name] = Hash $path
         }
-        [IO.File]::WriteAllText("$folder/$list",(@{version=$number;files=$map} | ConvertTo-Json))
+        [IO.File]::WriteAllText("$folder/$list",(@{version=$number;files=$map;format=2
+            launcher=(Hash "$root/NoteX.exe");editor=$editor} | ConvertTo-Json))
+    }
+    Write-Record "$old/confirmed" "NoteX/2:$current"
+    Write-Record "$old/user.txt" 'untouched'
+    Make-Package
+    [IO.File]::WriteAllBytes("$work/update.sig",[byte[]]::new(384))
+    Expect-Failure { Prepare-Version $current $target } 'signature'
+    Sign-Package
+    [IO.File]::WriteAllText("$work/package.zip",'broken')
+    Expect-Failure { Prepare-Version $current $target } 'digest'
+    Sign-Package
+    Expect-Failure { Prepare-Version $current $target } 'central directory|end of|конец|каталог|InvalidData|directory|\.ctor|new'
+    foreach ($bad in '../data/settings.ini','C:/x','NoteX.exe','DATA/x','imageformats\..\bad') {
+        Make-Package $bad
+        Expect-Failure { Prepare-Version $current $target } 'Unsafe ZIP'
     }
     Make-Package
-    Check-Archive
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes([IO.File]::ReadAllText($scriptFile)))
-    if ($encoded.Length -gt 31000) { throw 'Windows command line too long' }
-    & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -EncodedCommand $encoded
-    if ($LASTEXITCODE) { throw 'Windows PowerShell failed' }
-    # Unlike a direct call from pwsh, QProcess inherits the PowerShell 7 module path unchanged.
+    Expect-Failure { Prepare-Version $target $current } 'version'
     $start = [Diagnostics.ProcessStartInfo]::new(
         "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe",
-        "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded")
+        '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "$ErrorActionPreference=''Stop''; & ([scriptblock]::Create($env:NOTEX_INSTALL_SCRIPT))"')
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.WorkingDirectory = $fixture
+    $start.EnvironmentVariables['NOTEX_INSTALL_SCRIPT'] = [IO.File]::ReadAllText($scriptFile)
     $start.RedirectStandardError = $true
     $process = [Diagnostics.Process]::Start($start)
     $details = $process.StandardError.ReadToEnd()
     $process.WaitForExit()
     if ($process.ExitCode) { throw "Verification from pwsh failed: $details" }
-    [IO.File]::WriteAllBytes("$work/update.sig",[byte[]]::new(256))
-    Expect-Failure { Check-Archive } 'signature'
-    Sign-Package
-    [IO.File]::WriteAllText("$work/package.zip",'broken')
-    Expect-Failure { Check-Archive } 'digest'
-    Sign-Package
-    Expect-Failure { Check-Archive } 'OpenRead'
-    foreach ($bad in '../data/settings.ini','C:/x','NoteX.exe','DATA/x','imageformats\..\bad') {
-        Make-Package $bad
-        Expect-Failure { Check-Archive } 'Unsafe ZIP'
-    }
-    Make-Package
-    $mode = 'apply'
-    # Lock a late destination. The first file must already have been replaced.
-    $lock = [IO.File]::OpenRead("$root/NoteX.exe")
-    try { Expect-Failure { Apply-Update } 'Replace' } finally { $lock.Dispose() }
-    if ((Hash "$root/Qt6Core.dll") -ne (Hash "$root/next/Qt6Core.dll")) { throw 'No partial update' }
-    Rollback
-    Check-Inventory "$root/$list" $env:NOTEX_CURRENT
-    Reset-Staging
-    [IO.File]::SetAttributes("$root/Qt6Core.dll",'ReadOnly')
-    try { Expect-Failure { Apply-Update } 'Read-only' }
-    finally { [IO.File]::SetAttributes("$root/Qt6Core.dll",'Normal') }
-    Rollback
-    Check-Inventory "$root/$list" $env:NOTEX_CURRENT
-    Reset-Staging
-    # Exit the isolated child at the restart boundary, leave its journal on disk.
-    $env:NOTEX_TEST_HELPER = $scriptFile
-    $child = '. $env:NOTEX_TEST_HELPER; $mode="apply"; function Launch { exit 26 }; Apply-Update'
-    & "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -NonInteractive -Command $child
-    if ($LASTEXITCODE -ne 26 -or ![IO.File]::Exists($journal)) { throw 'No interrupted transaction' }
-    Check-Inventory "$root/$list" $target
-    Rollback
-    Check-Inventory "$root/$list" $env:NOTEX_CURRENT
-    Reset-Staging
-    function Launch { throw 'Simulated startup failure' }
-    Expect-Failure { Apply-Update } 'Simulated'
-    # Only the durable journal survives the interrupted transaction.
-    Rollback
-    Rollback
-    Check-Inventory "$root/$list" $env:NOTEX_CURRENT
-    Reset-Staging
-    function Launch { [IO.File]::WriteAllText("$work/ack",'1') }
-    Apply-Update
-    Check-Inventory "$root/$list" $target
-    if ([IO.File]::Exists($journal) -or [IO.File]::ReadAllText("$root/data/settings.ini") -ne 'keep' -or
-        [IO.File]::ReadAllText("$root/my notes.txt") -ne 'keep') { throw 'Unexpected changes' }
+    if ((Text "$new/ready") -cne "NoteX/2:$target" -or [IO.Directory]::Exists($work)) { throw 'Activation' }
+    $null = Check-Inventory $old $current
+    $null = Check-Inventory $new $target
+    Expect-Failure { Clean-Old $target } 'confirmed'
+    $null = Check-Inventory $old $current
+    Write-Record "$new/confirmed" "NoteX/2:$target"
+    $locked = [IO.File]::OpenRead("$old/NoteX.exe")
+    try { Expect-Failure { Clean-Old $target } 'Delete|process|процесс' } finally { $locked.Dispose() }
+    Clean-Old $target
+    if ((Text "$root/data/settings.ini") -cne 'keep' -or (Text "$old/user.txt") -cne 'untouched' -or
+        [IO.File]::Exists("$old/NoteX.exe")) { throw 'Unexpected changes' }
 } finally {
     $signer.Dispose()
     Pop-Location

@@ -44,6 +44,14 @@
 
 #include <memory>
 
+namespace {
+#ifdef Q_OS_WIN
+constexpr int kAppearanceRow = 1;
+#else
+constexpr int kAppearanceRow = 0;
+#endif
+} // namespace
+
 using namespace notex::ui;
 using namespace notex::core;
 using namespace notex::application;
@@ -601,7 +609,8 @@ void DocumentSettingsTests::smartCopyControlsSynchronizeAndRender() {
     const auto open = [](MainWindow& window) {
         window.showSettingsPage();
         auto* general = window.settingsPage();
-        general->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))->setCurrentRow(1);
+        general->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))
+            ->setCurrentRow(kAppearanceRow + 1);
         return general->findChild<QWidget*>(QStringLiteral("settingsEditorPage"));
     };
     auto* dialog = open(first);
@@ -736,7 +745,8 @@ void DocumentSettingsTests::webSearchControlsApplyToAllWindows() {
     const auto open = [](MainWindow& window) {
         window.showSettingsPage();
         auto* settings = window.settingsPage();
-        settings->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))->setCurrentRow(1);
+        settings->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))
+            ->setCurrentRow(kAppearanceRow + 1);
         return settings->findChild<QWidget*>(QStringLiteral("settingsEditorPage"));
     };
     auto* page = open(first);
@@ -794,7 +804,8 @@ void DocumentSettingsTests::webSearchTemplateShowsOnePlaceholder() {
     window.show();
     window.showSettingsPage();
     auto* settings = window.settingsPage();
-    settings->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))->setCurrentRow(1);
+    settings->findChild<QListWidget*>(QStringLiteral("settingsCategoryList"))
+        ->setCurrentRow(kAppearanceRow + 1);
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     auto* custom =
         settings->findChild<QRadioButton*>(QStringLiteral("webSearchEngine3RadioButton"));

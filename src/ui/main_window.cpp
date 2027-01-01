@@ -1237,6 +1237,7 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
     positionDocumentActionPanels();
     positionSaveRequiredNotification();
     positionFileNotification();
+    positionUpdateNotification();
 }
 
 void MainWindow::moveEvent(QMoveEvent* event) {
@@ -1244,6 +1245,7 @@ void MainWindow::moveEvent(QMoveEvent* event) {
     positionSaveRequiredNotification();
     positionSearchNotification();
     positionFileNotification();
+    positionUpdateNotification();
 }
 
 DocumentView* MainWindow::addUntitledDocument() {
@@ -1677,6 +1679,45 @@ void MainWindow::updateFileRenameValidation() {
     }
 }
 
+void MainWindow::showUpdateNotification(const QString& text, std::function<void()> action) {
+    if (!isVisible() || isMinimized())
+        return;
+    if (!updateNotification_) {
+        updateNotification_ = new TransientNotification(this);
+        updateNotification_->setObjectName(QStringLiteral("updateNotification"));
+    }
+    updateNotification_->setTextAppearance(notificationFont_, notificationTextColor());
+    updateNotification_->setCornerRadius(
+        cornerRadius(*qApp, CornerRadiusRole::SaveRequiredNotification));
+    updateNotification_->setUpdateAction(std::move(action));
+    updateNotification_->setMessage(text);
+    positionUpdateNotification();
+    updateNotification_->showAnimated();
+}
+void MainWindow::dismissUpdateNotification() {
+    if (updateNotification_)
+        updateNotification_->dismissImmediately();
+}
+void MainWindow::activateUpdateNotification() {
+    if (updateNotification_)
+        updateNotification_->activateUpdate();
+}
+void MainWindow::positionUpdateNotification() {
+    if (!updateNotification_)
+        return;
+    auto* panel = updateNotification_;
+    panel->fitUpdate(std::max(1, width() - 2 * kNotificationEdgeInset));
+    int bottom = statusBar()->isVisible() ? statusBar()->geometry().top() : height();
+    QRect area(mapToGlobal(QPoint(kNotificationEdgeInset,
+                                  bottom - kNotificationEdgeInset - panel->height())),
+               panel->size());
+    for (int pass = 0; pass < 3; ++pass) {
+        for (auto* other : {fileNotification_, saveRequiredNotification_, searchNotification_})
+            if (other && other->isVisible() && area.intersects(other->geometry()))
+                area.moveBottom(other->geometry().top() - 1 - kNotificationEdgeInset);
+    }
+    panel->move(area.topLeft());
+}
 void MainWindow::showFileAlreadyOpenNotification() {
     showFileNotification(tr("Файл уже открыт в другой вкладке!"));
 }
@@ -1748,6 +1789,16 @@ void MainWindow::positionFileNotification() {
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (updateNotification_) {
+        if (watched == this && event->type() == QEvent::WindowStateChange && isMinimized())
+            dismissUpdateNotification();
+        if ((watched == fileNotification_ || watched == saveRequiredNotification_ ||
+             watched == searchNotification_ || watched == updateNotification_) &&
+            (event->type() == QEvent::Show || event->type() == QEvent::Hide ||
+             event->type() == QEvent::Resize ||
+             (event->type() == QEvent::Move && watched != updateNotification_)))
+            positionUpdateNotification();
+    }
     if (watched == this && fileChangeLabel_ &&
         (event->type() == QEvent::Show || event->type() == QEvent::WindowStateChange))
         QTimer::singleShot(0, this, &MainWindow::updateFileChangeIndicator);
@@ -2602,30 +2653,29 @@ void MainWindow::createCommandBar() {
     recent->setToolTipsVisible(true);
     connect(recent, &QMenu::aboutToShow, this,
             [this, recent] { populateRecentDocumentsMenu(*recent); });
-    connect(&commands, &QMenu::aboutToShow, this,
-            [this, recent, previous = QStringList{}]() mutable {
-                updateEditActions();
-                const auto order = menuFunctionOrder(*qApp, MenuSurface::CommandBar);
-                if (previous == order)
-                    return;
-                previous = order;
-                auto& commandMenu = titleBar_->commandMenu();
-                commandMenu.clear();
-                for (const auto& name : order) {
-                    if (name == kMenuSeparatorId) {
-                        commandMenu.addSeparator();
-                    } else if (auto* command =
-                                   findChild<QAction*>(name, Qt::FindDirectChildrenOnly)) {
-                        commandMenu.addAction(command);
-                        if (name == QStringLiteral("openAction"))
-                            commandMenu.addMenu(recent);
-                    }
-                }
-                if (!helpActions_.isEmpty()) {
+    connect(
+        &commands, &QMenu::aboutToShow, this, [this, recent, previous = QStringList{}]() mutable {
+            updateEditActions();
+            const auto order = menuFunctionOrder(*qApp, MenuSurface::CommandBar);
+            if (previous == order)
+                return;
+            previous = order;
+            auto& commandMenu = titleBar_->commandMenu();
+            commandMenu.clear();
+            for (const auto& name : order) {
+                if (name == kMenuSeparatorId) {
                     commandMenu.addSeparator();
-                    commandMenu.addActions(helpActions_);
+                } else if (auto* command = findChild<QAction*>(name, Qt::FindDirectChildrenOnly)) {
+                    commandMenu.addAction(command);
+                    if (name == QStringLiteral("openAction"))
+                        commandMenu.addMenu(recent);
                 }
-            });
+            }
+            if (!helpActions_.isEmpty()) {
+                commandMenu.addSeparator();
+                commandMenu.addActions(helpActions_);
+            }
+        });
 
     auto* zoomMenu = new ZoomMenu(tr("Масштаб"), this);
     zoomMenu_ = zoomMenu;
@@ -3915,7 +3965,8 @@ void MainWindow::chooseInterfaceFont() {
                         qobject_cast<QStatusBar*>(ancestor) ||
                         ancestor == saveRequiredNotification_ || ancestor == findDialog_ ||
                         ancestor == goToLinePanel_ || ancestor == renameFilePanel_ ||
-                        ancestor == fileNotification_ || ancestor->windowType() == Qt::ToolTip ||
+                        ancestor == updateNotification_ || ancestor == fileNotification_ ||
+                        ancestor->windowType() == Qt::ToolTip ||
                         ancestor->objectName() == QStringLiteral("settingsPage") ||
                         ancestor->property("notexSettingsHeaderControl").toBool() ||
                         ancestor->property("notexSettingsPreview").toBool()) {
@@ -4044,6 +4095,8 @@ void MainWindow::chooseNotificationFont() {
                 searchNotification_->setTextAppearance(notificationFont_, notificationTextColor());
                 positionSearchNotification();
             }
+            if (updateNotification_)
+                updateNotification_->setTextAppearance(notificationFont_, notificationTextColor());
             if (fileNotification_) {
                 fileNotification_->setTextAppearance(notificationFont_, notificationTextColor());
                 positionFileNotification();
@@ -4199,7 +4252,8 @@ void MainWindow::applyThemeAppearance() {
     goToLinePanel_->refreshAppearance();
     renameFilePanel_->refreshAppearance();
 
-    for (auto* notification : {saveRequiredNotification_, searchNotification_, fileNotification_}) {
+    for (auto* notification :
+         {saveRequiredNotification_, searchNotification_, fileNotification_, updateNotification_}) {
         if (notification) {
             notification->setTextAppearance(notificationFont_, notificationTextColor());
             notification->refreshAppearance();

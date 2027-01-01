@@ -116,6 +116,9 @@ class MainWindow final : public QMainWindow {
     void showFolderOpenError(const QString& folderPath);
     void showFileAlreadyOpenNotification();
     void showMergeConflictNotification();
+    void showUpdateNotification(const QString& text, std::function<void()> action = {});
+    void dismissUpdateNotification();
+    void activateUpdateNotification();
     void setFileChangedOnDisk(DocumentView* document, bool changed);
     [[nodiscard]] QString fileRenameValidationError(const QString& name) const;
     void setFileRenameValidationError(const QString& error);
@@ -212,6 +215,7 @@ class MainWindow final : public QMainWindow {
     void positionDocumentActionPanels();
     void updateFileRenameValidation();
     void positionFileNotification();
+    void positionUpdateNotification();
     void showSearchNotification(const QString& message);
     void positionSearchNotification();
     void findNext();
@@ -308,6 +312,7 @@ class MainWindow final : public QMainWindow {
     QMenu* lineEndingStatusMenu_ = nullptr;
     TransientNotification* saveRequiredNotification_ = nullptr;
     TransientNotification* searchNotification_ = nullptr;
+    TransientNotification* updateNotification_ = nullptr;
     TransientNotification* fileNotification_ = nullptr;
 
     QAction* undoAction_ = nullptr;

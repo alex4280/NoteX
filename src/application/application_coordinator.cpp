@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QFileInfo>
+#include <QTimer>
 
 namespace notex::application {
 namespace {
@@ -31,8 +32,23 @@ ApplicationCoordinator::~ApplicationCoordinator() {
     }
 }
 
-ui::MainWindow* ApplicationCoordinator::createWindow(const QStringList& commandLineFiles) {
+ui::MainWindow* ApplicationCoordinator::createWindow(const QStringList& commandLineFiles,
+                                                     std::function<bool()> confirm) {
     auto* window = createEmptyWindow();
+    if (confirm) {
+        // До подтверждения загрузчика не принимаем ввод и не открываем большие документы.
+        QTimer::singleShot(0, window,
+                           [this, window, confirm = std::move(confirm), commandLineFiles] {
+                               if (!confirm()) {
+                                   QCoreApplication::exit(1);
+                                   return;
+                               }
+                               window->show();
+                               controllers_.value(window)->initialize(commandLineFiles);
+                               markActive(window);
+                           });
+        return window;
+    }
     window->show();
     controllers_.value(window)->initialize(commandLineFiles);
     markActive(window);

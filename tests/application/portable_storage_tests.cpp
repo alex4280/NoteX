@@ -1,3 +1,4 @@
+#include "application/application_coordinator.h"
 #include "application/portable_settings.h"
 #include "application/portable_storage.h"
 #include "application/single_instance_channel.h"
@@ -386,6 +387,7 @@ class PortableStorageTests final : public QObject {
     void pathsIgnoreWorkingDirectory();
     void iniRoundTripPreservesTypes();
     void settingsSurviveNewProcessAndMove();
+    void recentDocumentsPersistAcrossWindowsAndRestarts();
     void qtFileDialogStateStaysInsideData();
     void legacyMessagesAreCopiedAndRetained();
     void corruptSettingsAreNotOverwritten();
@@ -550,6 +552,52 @@ void PortableStorageTests::settingsSurviveNewProcessAndMove() {
     QCOMPARE(run(registry.path(), "read"), all);
     QCOMPARE(QDir(working.path()).entryList(QDir::AllEntries | QDir::NoDotAndDotDot),
              QStringList{});
+}
+
+void PortableStorageTests::recentDocumentsPersistAcrossWindowsAndRestarts() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    PortableStorage storage(root.path());
+    QStringList paths;
+    for (int i = 0; i < 21; ++i) {
+        QFile file(root.filePath(QStringLiteral("Текст & %1.txt").arg(i)));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        paths.prepend(file.fileName());
+    }
+    {
+        PortableSettings settings(storage, *qApp);
+        QVERIFY(settings.load().succeeded());
+        ApplicationCoordinator coordinator;
+        connect(&coordinator, &ApplicationCoordinator::recentDocumentsChanged, &coordinator,
+                [&](const QStringList& items) {
+                    QVERIFY(settings.saveRecentDocuments(items).succeeded());
+                });
+        auto* first = coordinator.createWindow({paths.last()});
+        auto* second = coordinator.createWindow();
+        QCOMPARE(settings.recentDocuments(), QStringList{paths.last()});
+        QVERIFY(settings.saveWindow(*first).succeeded());
+        const auto snapshot = storage.load().values.value("window");
+        second->findChild<QAction*>("wordWrapAction")->setChecked(true);
+        for (int i = 19; i >= 0; --i)
+            second->fileDropped(paths.at(i));
+        paths.removeLast();
+        QCOMPARE(settings.recentDocuments(), paths);
+        second->fileDropped(paths.at(7));
+        paths.move(7, 0);
+        QCOMPARE(second->documentCount(), 21);
+        const auto saved = storage.load();
+        QVERIFY(saved.succeeded());
+        QCOMPARE(saved.values.value("recentDocuments").toStringList(), paths);
+        QCOMPARE(saved.values.value("window"), snapshot);
+        QVERIFY(settings.saveWindow(*first).succeeded());
+    }
+    PortableSettings next(storage, *qApp);
+    QVERIFY(next.load().succeeded());
+    QCOMPARE(next.recentDocuments(), paths);
+    QVERIFY(next.saveRecentDocuments({}).succeeded());
+    PortableSettings cleared(storage, *qApp);
+    QVERIFY(cleared.load().succeeded());
+    QVERIFY(cleared.recentDocuments().isEmpty());
 }
 
 void PortableStorageTests::qtFileDialogStateStaysInsideData() {
@@ -1084,6 +1132,7 @@ void PortableStorageTests::packagedApplicationRestoresSettingsAfterRestart() {
     QVERIFY(seed.waitForFinished(30000));
     QCOMPARE(seed.exitCode(), 0);
     const auto seededSettings = contents(PortableStorage(original).settingsFilePath());
+    const auto seededValues = PortableStorage(original).load().values;
     QVERIFY(!seededSettings.isEmpty());
     QFile document(QDir(working).filePath(QStringLiteral("external.txt")));
     QVERIFY(document.open(QIODevice::WriteOnly));
@@ -1176,8 +1225,10 @@ void PortableStorageTests::packagedApplicationRestoresSettingsAfterRestart() {
             second.setWorkingDirectory(working);
             second.setProcessEnvironment(environment);
             second.start(process.program(), process.arguments());
+            auto expected = seededValues;
+            expected.insert("recentDocuments", QStringList{document.fileName()});
             if (!second.waitForFinished(10000) || second.exitCode() != 0 ||
-                contents(PortableStorage(root).settingsFilePath()) != seededSettings || !onTop())
+                PortableStorage(root).load().values != expected || !onTop())
                 return false;
         }
         PostMessageW(handle, WM_CLOSE, 0, 0);

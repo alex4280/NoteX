@@ -709,8 +709,9 @@ class ContextMenuStyle final : public QProxyStyle {
             }
 
             const int tabIndex = menuItem->text.indexOf(QLatin1Char('\t'));
-            const QString commandText =
-                tabIndex >= 0 ? menuItem->text.left(tabIndex) : menuItem->text;
+            QString commandText = tabIndex >= 0 ? menuItem->text.left(tabIndex) : menuItem->text;
+            // TextShowMnemonic рисует экранированный амперсанд в пути как один символ.
+            commandText.replace(QStringLiteral("&&"), QStringLiteral("&"));
             const QFontMetricsF sizingMetrics(sizingFont);
             const int commandWidth = qCeil(sizingMetrics.horizontalAdvance(commandText));
             const auto* menu = qobject_cast<const QMenu*>(widget);

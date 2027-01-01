@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QSet>
 #include <QTextBlock>
@@ -24,6 +25,8 @@ ApplicationController::ApplicationController(ui::MainWindow& window, QObject* pa
     connect(&window_, &ui::MainWindow::newRequested, this,
             &ApplicationController::createNewDocument);
     connect(&window_, &ui::MainWindow::openRequested, this, &ApplicationController::openFromDialog);
+    connect(&window_, &ui::MainWindow::recentDocumentRequested, this,
+            [this](const QString& path) { openPath(path, true); });
     connect(&window_, &ui::MainWindow::saveRequested, this, [this] { save(); });
     connect(&window_, &ui::MainWindow::saveAllRequested, this, &ApplicationController::saveAll);
     connect(&window_, &ui::MainWindow::saveAsRequested, this, [this] { saveAs(); });
@@ -123,10 +126,20 @@ void ApplicationController::openFromDialog() {
     }
 }
 
-void ApplicationController::openPath(const QString& path) {
+void ApplicationController::openPath(const QString& path, bool fromHistory) {
     if (ui::DocumentView* existing = findOpenDocument(path)) {
+        // Активация вкладки не читает файл. Для истории проверяем доступ, не заменяя правки.
+        if (fromHistory) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) {
+                window_.showFileError(ui::FileOperation::Open,
+                                      {core::FileErrorKind::Open, path, file.errorString()});
+                return;
+            }
+        }
         window_.activateDocument(existing);
         window_.showFileAlreadyOpenNotification();
+        emit fileOpened(existing->state().filePath());
         return;
     }
 
@@ -146,6 +159,7 @@ void ApplicationController::openPath(const QString& path) {
                                          result.document.filePath, result.document.encoding,
                                          result.document.lineEnding);
     watchDocument(document, modified, size);
+    emit fileOpened(result.document.filePath);
 }
 
 void ApplicationController::watchDocument(ui::DocumentView* document, const QDateTime& modified,

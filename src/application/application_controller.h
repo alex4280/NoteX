@@ -20,6 +20,7 @@ namespace notex::application {
 
 // Управляет жизненным циклом нескольких документов и безопасными файловыми командами.
 class ApplicationController final : public QObject {
+    Q_OBJECT
   public:
     explicit ApplicationController(ui::MainWindow& window, QObject* parent = nullptr);
 
@@ -27,6 +28,9 @@ class ApplicationController final : public QObject {
     void handleExternalLaunch(const QStringList& commandLineFiles);
     void transferDocument(ui::DocumentView* document, ApplicationController& target);
     [[nodiscard]] bool mergeInto(ApplicationController& target, int index);
+
+  signals:
+    void fileOpened(const QString& path);
 
   private:
     enum class SaveOutcome {
@@ -37,7 +41,7 @@ class ApplicationController final : public QObject {
 
     void createNewDocument();
     void openFromDialog();
-    void openPath(const QString& path);
+    void openPath(const QString& path, bool fromHistory = false);
     void watchDocument(ui::DocumentView* document, const QDateTime& modified = {},
                        qint64 size = -1);
     void stopWatching(ui::DocumentView* document);

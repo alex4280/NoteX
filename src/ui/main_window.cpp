@@ -2591,8 +2591,19 @@ void MainWindow::createCommandBar() {
     }
     applyMenuVisibilitySettings();
 
-    connect(&titleBar_->commandMenu(), &QMenu::aboutToShow, this,
-            [this, previous = QStringList{}]() mutable {
+    auto& commands = titleBar_->commandMenu();
+    commands.setProperty("notexScrollableSubmenus", true);
+    auto* recent = new QMenu(tr("Последние документы"), &commands);
+    recent->setObjectName(QStringLiteral("recentDocumentsMenu"));
+    recent->menuAction()->setObjectName(QStringLiteral("recentDocumentsAction"));
+    recent->setProperty("notexSymmetricTextMargins", true);
+    setContextMenuCornerRadiusRoles(*recent, CornerRadiusRole::TabListMenu,
+                                    CornerRadiusRole::TabListMenuItem);
+    recent->setToolTipsVisible(true);
+    connect(recent, &QMenu::aboutToShow, this,
+            [this, recent] { populateRecentDocumentsMenu(*recent); });
+    connect(&commands, &QMenu::aboutToShow, this,
+            [this, recent, previous = QStringList{}]() mutable {
                 updateEditActions();
                 const auto order = menuFunctionOrder(*qApp, MenuSurface::CommandBar);
                 if (previous == order)
@@ -2606,6 +2617,8 @@ void MainWindow::createCommandBar() {
                     } else if (auto* command =
                                    findChild<QAction*>(name, Qt::FindDirectChildrenOnly)) {
                         commandMenu.addAction(command);
+                        if (name == QStringLiteral("openAction"))
+                            commandMenu.addMenu(recent);
                     }
                 }
                 if (!helpActions_.isEmpty()) {
@@ -2674,6 +2687,38 @@ void MainWindow::createCommandBar() {
     zoomMenu_->addAction(action("zoomInAction"));
     zoomMenu_->addAction(action("zoomOutAction"));
     zoomMenu_->addAction(action("resetZoomAction"));
+}
+
+void MainWindow::setRecentDocuments(const QStringList& paths) { recentDocuments_ = paths; }
+
+void MainWindow::populateRecentDocumentsMenu(QMenu& menu) {
+    menu.clear();
+    if (recentDocuments_.isEmpty()) {
+        menu.addAction(tr("Нет недавних документов"))->setEnabled(false);
+        return;
+    }
+
+    menu.ensurePolished();
+    const auto& parent = titleBar_->commandMenu();
+    const QRect screen = parent.screen()->availableGeometry();
+    const int space = std::max(screen.right() - parent.geometry().right(),
+                               parent.geometry().left() - screen.left());
+    const int inset = menu.style()->pixelMetric(QStyle::PM_MenuPanelWidth, nullptr, &menu) +
+                      menu.property("notexMenuSymmetricContentMargin").toInt();
+    const QFontMetricsF metrics(contextMenuFont(*qApp));
+    const QString clearText = tr("Очистить список последних документов");
+    const int width = std::max(space - 2 * inset, qCeil(metrics.horizontalAdvance(clearText)));
+    for (const auto& path : recentDocuments_) {
+        const QString full = QDir::toNativeSeparators(path);
+        QString label = metrics.elidedText(full, Qt::ElideMiddle, width);
+        const bool shortened = label != full;
+        auto* action = menu.addAction(label.replace(QLatin1Char('&'), QStringLiteral("&&")), this,
+                                      [this, path] { emit recentDocumentRequested(path); });
+        if (shortened)
+            action->setToolTip(full);
+    }
+    menu.addSeparator();
+    menu.addAction(clearText, this, &MainWindow::clearRecentDocumentsRequested);
 }
 
 void MainWindow::refreshZoomMenuInputAppearance() {

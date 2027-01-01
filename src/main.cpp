@@ -86,6 +86,16 @@ int main(int argc, char* argv[]) {
     }
     notex::application::ApplicationCoordinator coordinator;
     if (loaded.succeeded()) {
+        coordinator.restoreRecentDocuments(settings.recentDocuments());
+        QObject::connect(
+            &coordinator, &notex::application::ApplicationCoordinator::recentDocumentsChanged,
+            &coordinator, [&](const QStringList& paths) {
+                const auto saved = settings.saveRecentDocuments(paths);
+                if (!saved.succeeded())
+                    showStorageError(
+                        QObject::tr("Не удалось сохранить список последних документов.\n\n") +
+                        saved.error);
+            });
         QObject::connect(&coordinator, &notex::application::ApplicationCoordinator::windowCreated,
                          &coordinator, [&](notex::ui::MainWindow* window) {
                              settings.restoreWindow(*window);

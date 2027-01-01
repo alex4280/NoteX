@@ -7,9 +7,19 @@
 #include "ui/window_frame_controller.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QEvent>
+#include <QFileInfo>
 
 namespace notex::application {
+namespace {
+constexpr qsizetype kRecentDocumentLimit = 20;
+#ifdef Q_OS_WIN
+constexpr auto kPathCase = Qt::CaseInsensitive;
+#else
+constexpr auto kPathCase = Qt::CaseSensitive;
+#endif
+} // namespace
 
 ApplicationCoordinator::ApplicationCoordinator(QObject* parent) : QObject(parent) {}
 
@@ -29,6 +39,27 @@ ui::MainWindow* ApplicationCoordinator::createWindow(const QStringList& commandL
     return window;
 }
 
+void ApplicationCoordinator::restoreRecentDocuments(const QStringList& paths) {
+    // Не разрешаем ссылки и не обращаемся к дискам при восстановлении списка.
+    QStringList restored;
+    for (const auto& path : paths) {
+        if (QDir::isAbsolutePath(path) && !restored.contains(path, kPathCase))
+            restored.append(path);
+        if (restored.size() == kRecentDocumentLimit)
+            break;
+    }
+    recentDocuments_ = restored;
+}
+
+void ApplicationCoordinator::setRecentDocuments(const QStringList& paths) {
+    if (paths == recentDocuments_)
+        return;
+    recentDocuments_ = paths;
+    for (auto* window : windows_)
+        window->setRecentDocuments(paths);
+    emit recentDocumentsChanged(paths);
+}
+
 ui::MainWindow* ApplicationCoordinator::createEmptyWindow() {
     auto* window = new ui::MainWindow;
     window->setAttribute(Qt::WA_DeleteOnClose);
@@ -36,6 +67,18 @@ ui::MainWindow* ApplicationCoordinator::createEmptyWindow() {
     windows_.append(window);
     controllers_.insert(window, controller);
     window->installEventFilter(this);
+    window->setRecentDocuments(recentDocuments_);
+    connect(controller, &ApplicationController::fileOpened, this, [this](const QString& path) {
+        const QString absolute = QFileInfo(path).absoluteFilePath();
+        auto paths = recentDocuments_;
+        paths.removeIf([&](const QString& item) { return item.compare(absolute, kPathCase) == 0; });
+        paths.prepend(absolute);
+        if (paths.size() > kRecentDocumentLimit)
+            paths.removeLast();
+        setRecentDocuments(paths);
+    });
+    connect(window, &ui::MainWindow::clearRecentDocumentsRequested, this,
+            [this] { setRecentDocuments({}); });
 
     connect(window, &ui::MainWindow::newWindowRequested, this, [this] { createWindow(); });
     connect(window, &ui::MainWindow::windowDragMoved, this,

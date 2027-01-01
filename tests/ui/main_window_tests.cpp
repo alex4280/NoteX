@@ -225,6 +225,9 @@ class MainWindowTests final : public QObject {
     void statusBarSelectsEncodingAndLineEnding();
     void extendedEncodingMenuOpensOnHover_data();
     void extendedEncodingMenuOpensOnHover();
+    void recentDocumentsMenu_data();
+    void recentDocumentsMenu();
+    void recentDocumentsKeepUnsavedChanges();
     void commandBarReplacesMenusWithSvgButtons();
     void commandBarOverflowChevronAndGroupSeparators();
     void menuVisibilitySettingsAreIndependentAndKeepShortcuts();
@@ -4525,6 +4528,160 @@ void MainWindowTests::zoomMenuScaleGeometry() {
     menu->hide();
 }
 
+void MainWindowTests::recentDocumentsMenu_data() { extendedEncodingMenuOpensOnHover_data(); }
+
+void MainWindowTests::recentDocumentsMenu() {
+    using namespace notex::ui;
+    QFETCH(int, pixelSize);
+    const QFont original = contextMenuFont(*qApp);
+    const auto restore = qScopeGuard([&] { setContextMenuFont(*qApp, original); });
+    if (pixelSize) {
+        QFont font = original;
+        font.setPixelSize(pixelSize);
+        setContextMenuFont(*qApp, font);
+    }
+    MainWindow window;
+    window.addUntitledDocument();
+    window.move(window.screen()->availableGeometry().topLeft() + QPoint(10, 10));
+    window.show();
+    window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    auto* arrow = window.findChild<QToolButton*>("tabMenuButton");
+    auto* menu = window.findChild<QMenu*>("titleCommandMenu");
+    auto* recent = window.findChild<QMenu*>("recentDocumentsMenu");
+    QVERIFY(arrow && menu && recent);
+    const QDir output(notex::test::testArtifactDirectory());
+    QTest::mouseClick(arrow, Qt::LeftButton);
+    QTRY_VERIFY(menu->isVisible());
+    QVERIFY(QTest::qWaitForWindowExposed(menu));
+    const QPoint position = menu->actionGeometry(recent->menuAction()).center();
+    QCursor::setPos(menu->mapToGlobal(position));
+    QTest::mouseMove(menu->windowHandle(), position);
+    QTRY_VERIFY(recent->isVisible());
+    QVERIFY(QTest::qWaitForWindowExposed(recent));
+    QCOMPARE(recent->actions().size(), 1);
+    QCOMPARE(recent->actions().first()->text(), QStringLiteral("Нет недавних документов"));
+    QVERIFY(!recent->actions().first()->isEnabled());
+    QVERIFY(recent->geometry().left() > menu->geometry().left());
+    QVERIFY(
+        menu->grab().save(output.filePath(QStringLiteral("recent-parent-%1.png").arg(pixelSize))));
+    QVERIFY(
+        recent->grab().save(output.filePath(QStringLiteral("recent-empty-%1.png").arg(pixelSize))));
+    QTest::keyClick(recent, Qt::Key_Left);
+    QTRY_VERIFY(!recent->isVisible());
+    QStringList paths{QDir::rootPath() + QStringLiteral("Папка & файлы/").repeated(60) +
+                      QStringLiteral("Отчёт №1.txt")};
+    for (int i = 1; i < 20; ++i)
+        paths.append(QDir::rootPath() + QStringLiteral("Архив & копии/Пример %1.txt").arg(i));
+    window.setRecentDocuments(paths);
+    QSignalSpy opened(&window, &MainWindow::recentDocumentRequested);
+    QSignalSpy cleared(&window, &MainWindow::clearRecentDocumentsRequested);
+    menu->setActiveAction(recent->menuAction());
+    QTest::keyClick(menu, Qt::Key_Right);
+    QTRY_VERIFY(recent->isVisible());
+    QVERIFY(QTest::qWaitForWindowExposed(recent));
+    QCOMPARE(recent->actions().size(), 22);
+    const auto* first = recent->actions().first();
+    QCOMPARE(first->toolTip(), QDir::toNativeSeparators(paths.first()));
+    QVERIFY(first->text().contains(QChar(0x2026)));
+    QVERIFY(first->text().endsWith(QStringLiteral("№1.txt")));
+    QCOMPARE(recent->actions().at(1)->text(),
+             QDir::toNativeSeparators(paths.at(1)).replace("&", "&&"));
+    QVERIFY(recent->screen()->geometry().contains(recent->geometry()));
+    QVERIFY(
+        recent->grab().save(output.filePath(QStringLiteral("recent-full-%1.png").arg(pixelSize))));
+    QTest::keyClick(recent, Qt::Key_End);
+    QCOMPARE(recent->activeAction(), recent->actions().last());
+    QCOMPARE(recent->activeAction()->text(),
+             QStringLiteral("Очистить список последних документов"));
+    QTest::keyClick(recent, Qt::Key_Home);
+    QTest::keyClick(recent, Qt::Key_Return);
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(opened.first().first().toString(), paths.first());
+    QTest::mouseClick(arrow, Qt::LeftButton);
+    QTRY_VERIFY(menu->isVisible());
+    menu->setActiveAction(recent->menuAction());
+    QTest::keyClick(menu, Qt::Key_Right);
+    QTRY_VERIFY(recent->isVisible());
+    QTest::keyClick(recent, Qt::Key_End);
+    QTest::keyClick(recent, Qt::Key_Return);
+    QCOMPARE(cleared.size(), 1);
+}
+
+void MainWindowTests::recentDocumentsKeepUnsavedChanges() {
+    using namespace notex::ui;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("Пример & 100% #1.txt"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("original"), 8);
+    file.close();
+    notex::application::ApplicationCoordinator coordinator;
+    coordinator.restoreRecentDocuments({path});
+    QSignalSpy changes(&coordinator,
+                       &notex::application::ApplicationCoordinator::recentDocumentsChanged);
+    auto* window = coordinator.createWindow();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto* draft = window->activeDocument();
+    draft->editor()->insertPlainText(QStringLiteral("Черновик"));
+    auto* recent = window->findChild<QMenu*>("recentDocumentsMenu");
+    QVERIFY(recent);
+    recent->popup(window->mapToGlobal(QPoint(50, 50)));
+    QTRY_VERIFY(recent->isVisible());
+    QTest::mouseClick(recent, Qt::LeftButton, Qt::NoModifier,
+                      recent->actionGeometry(recent->actions().first()).center());
+    QCOMPARE(window->documentCount(), 2);
+    QCOMPARE(window->documentText(), QStringLiteral("original"));
+    auto* opened = window->activeDocument();
+    opened->editor()->insertPlainText(QStringLiteral("Правки "));
+    window->activateDocument(draft);
+    window->recentDocumentRequested(path);
+    QCOMPARE(window->activeDocument(), opened);
+    QCOMPARE(window->documentText(), QStringLiteral("Правки original"));
+    QVERIFY(window->isDocumentModified());
+    window->activateDocument(draft);
+    const auto checkError = [&](const QString& target) {
+        bool seen = false;
+        QObject guard;
+        QTimer::singleShot(0, &guard, [&] {
+            auto& dialog = window->messageDialog();
+            const auto close = qScopeGuard([&] { QTest::keyClick(&dialog, Qt::Key_Escape); });
+            QVERIFY(dialog.isVisible());
+            QCOMPARE(dialog.findChild<QLabel*>("inAppMessageTitle")->text(),
+                     QStringLiteral("Не удалось открыть файл"));
+            QVERIFY(dialog.findChild<QLabel*>("inAppMessageText")
+                        ->text()
+                        .contains(QDir::toNativeSeparators(target)));
+            seen = true;
+        });
+        window->recentDocumentRequested(target);
+        QVERIFY(seen);
+        QCOMPARE(window->activeDocument(), draft);
+        QCOMPARE(window->documentText(), QStringLiteral("Черновик"));
+        QVERIFY(window->isDocumentModified());
+        QCOMPARE(window->documentCount(), 2);
+        QVERIFY(changes.isEmpty());
+    };
+#ifdef Q_OS_WIN
+    {
+        const HANDLE lock = CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), GENERIC_READ, 0,
+                                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(lock != INVALID_HANDLE_VALUE);
+        const auto unlock = qScopeGuard([&] { CloseHandle(lock); });
+        checkError(path);
+    }
+#endif
+    QVERIFY(file.remove());
+    checkError(path);
+    checkError(directory.filePath(QStringLiteral("отсутствует.txt")));
+    checkError(directory.path());
+    window->clearRecentDocumentsRequested();
+    QCOMPARE(changes.size(), 1);
+    QVERIFY(changes.first().first().toStringList().isEmpty());
+    QCOMPARE(window->documentCount(), 2);
+}
+
 void MainWindowTests::extendedEncodingMenuOpensOnHover_data() {
     QTest::addColumn<int>("pixelSize");
     QTest::newRow("default-font") << 0;
@@ -6545,6 +6702,8 @@ void MainWindowTests::commandBarSettingAndTitleMenu() {
         menuOrder.append(action->isSeparator() ? QString::fromLatin1(kMenuSeparatorId)
                                                : action->objectName());
     }
+    order.insert(order.indexOf(QStringLiteral("openAction")) + 1,
+                 QStringLiteral("recentDocumentsAction"));
     QCOMPARE(menuOrder, order);
     auto* copy = window.findChild<QAction*>(QStringLiteral("copyAction"));
     auto* find = window.findChild<QAction*>(QStringLiteral("findAction"));

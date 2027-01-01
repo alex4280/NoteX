@@ -122,11 +122,14 @@ class MainWindow final : public QMainWindow {
 
     InAppMessageDialog& messageDialog();
     void addHelpAction(QAction* action);
+    void setRecentDocuments(const QStringList& paths);
 
   signals:
     void windowSettingsChanged();
     void newRequested();
     void openRequested();
+    void recentDocumentRequested(const QString& path);
+    void clearRecentDocumentsRequested();
     void saveRequested();
     void saveAllRequested();
     void saveAsRequested();
@@ -195,6 +198,7 @@ class MainWindow final : public QMainWindow {
     void showLineEndingStatusMenu();
     void showStatusMenu(QMenu* menu, QLabel* anchor);
     void populateEncodingMenu(QMenu& menu, bool reload);
+    void populateRecentDocumentsMenu(QMenu& menu);
     void copyActiveDocumentPath();
     void copyActiveDocumentName();
     void renameActiveDocumentFile();
@@ -294,6 +298,7 @@ class MainWindow final : public QMainWindow {
     QLabel* zoomLabel_ = nullptr;
     QLabel* encodingLabel_ = nullptr;
     QLabel* lineEndingLabel_ = nullptr;
+    QStringList recentDocuments_;
     QMenu* zoomMenu_ = nullptr;
     QSlider* zoomSlider_ = nullptr;
     QSpinBox* zoomPercentInput_ = nullptr;

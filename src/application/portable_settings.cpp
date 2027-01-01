@@ -340,6 +340,7 @@ StorageResult PortableSettings::load() {
     // До установки первого пользовательского значения зафиксирован заводской
     // снимок. Светлые свойства и тёмные переопределения не зависят от темы ОС.
     windowValues_ = window;
+    savedValues_ = loaded.values;
     if (shared.contains("font")) {
         const auto font = shared.value("font").value<QFont>();
         if (font != application_.font() || font.resolveMask() != application_.font().resolveMask())
@@ -381,6 +382,7 @@ StorageResult PortableSettings::load() {
                         "PortableSettings", "Не удалось проверить перенос прежних настроек. "
                                             "Исходный NoteX.messages.ini сохранён без изменений.")};
         }
+        savedValues_ = values;
     }
     loaded_ = true;
     return {};
@@ -391,12 +393,32 @@ void PortableSettings::restoreWindow(ui::MainWindow& window) const {
 }
 
 StorageResult PortableSettings::saveWindow(const ui::MainWindow& window) {
+    auto values = savedValues_;
+    values.insert(QStringLiteral("application"), applicationValues());
+    values.insert(QStringLiteral("window"), window.persistentSettingsValues());
+    return save(values);
+}
+
+QStringList PortableSettings::recentDocuments() const {
+    return savedValues_.value(QStringLiteral("recentDocuments")).toStringList();
+}
+
+StorageResult PortableSettings::saveRecentDocuments(const QStringList& paths) {
+    // Остальные настройки должны остаться такими, как при последнем принятом закрытии окна.
+    // При ошибке записи повторим попытку вместе со следующим сохранением настроек.
+    savedValues_.insert(QStringLiteral("recentDocuments"), paths);
+    return save(savedValues_);
+}
+
+StorageResult PortableSettings::save(QVariantMap values) {
     if (!loaded_)
         return {{},
                 QCoreApplication::translate("PortableSettings",
                                             "Исходные настройки не были прочитаны.")};
-    return storage_.save({{QStringLiteral("application"), applicationValues()},
-                          {QStringLiteral("window"), window.persistentSettingsValues()}});
+    const auto result = storage_.save(values);
+    if (result.succeeded())
+        savedValues_ = values;
+    return result;
 }
 
 } // namespace notex::application

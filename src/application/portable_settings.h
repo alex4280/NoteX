@@ -17,12 +17,16 @@ class PortableSettings final {
     [[nodiscard]] StorageResult load();
     void restoreWindow(ui::MainWindow& window) const;
     [[nodiscard]] StorageResult saveWindow(const ui::MainWindow& window);
+    [[nodiscard]] QStringList recentDocuments() const;
+    [[nodiscard]] StorageResult saveRecentDocuments(const QStringList& paths);
 
   private:
+    [[nodiscard]] StorageResult save(QVariantMap values);
     [[nodiscard]] QVariantMap applicationValues() const;
     const PortableStorage& storage_;
     QApplication& application_;
     QVariantMap windowValues_;
+    QVariantMap savedValues_;
     bool loaded_ = false;
 };
 

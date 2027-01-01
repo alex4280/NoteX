@@ -28,6 +28,7 @@ class ApplicationCoordinator final : public QObject {
 
     ui::MainWindow* createWindow(const QStringList& commandLineFiles = {});
     void handleExternalLaunch(const QStringList& commandLineFiles);
+    void restoreRecentDocuments(const QStringList& paths);
 
     [[nodiscard]] int windowCount() const noexcept;
     [[nodiscard]] ui::MainWindow* lastActiveWindow() const noexcept;
@@ -35,6 +36,7 @@ class ApplicationCoordinator final : public QObject {
   signals:
     // До показа и открытия документов, чтобы восстановить настройки нового окна.
     void windowCreated(ui::MainWindow* window);
+    void recentDocumentsChanged(const QStringList& paths);
 
   protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -44,7 +46,9 @@ class ApplicationCoordinator final : public QObject {
     void handleWindowDrag(ui::MainWindow* source, QPoint position);
     void markActive(ui::MainWindow* window);
     void activateWindow(ui::MainWindow* window);
+    void setRecentDocuments(const QStringList& paths);
 
+    QStringList recentDocuments_;
     QList<ui::MainWindow*> windows_;
     QList<ui::MainWindow*> activationOrder_;
     QHash<ui::MainWindow*, ApplicationController*> controllers_;
